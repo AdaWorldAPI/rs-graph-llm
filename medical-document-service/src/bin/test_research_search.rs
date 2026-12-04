@@ -3,7 +3,6 @@ use medical_document_service::models::MedicalDocument;
 use medical_document_service::tasks::research_search::ResearchSearchTask;
 use std::env;
 use tracing::{error, info};
-use tracing_subscriber;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

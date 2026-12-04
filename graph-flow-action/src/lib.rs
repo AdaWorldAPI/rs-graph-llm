@@ -129,6 +129,7 @@ mod tests {
     use lance_graph_contract::action::StateGuard;
     use lance_graph_contract::canonical_node::NodeGuid;
     use lance_graph_contract::kanban::ExecTarget;
+    use lance_graph_contract::mul::{FlowState, TrustTexture};
 
     const PATIENT: u32 = 0x0901;
 
@@ -223,7 +224,8 @@ mod tests {
             &h,
             &actor(&[]),
             &GateDecision::Hold {
-                reason: "uncertain".into(),
+                texture: TrustTexture::Uncertain,
+                flow: FlowState::Transition,
             },
             &def(None, None),
             &mut i,
@@ -242,7 +244,8 @@ mod tests {
             &h,
             &actor(&[]),
             &GateDecision::Block {
-                reason: "veto".into(),
+                texture: TrustTexture::Overconfident,
+                flow: FlowState::Anxiety,
             },
             &def(None, None),
             &mut i,
@@ -337,6 +340,7 @@ mod dispatch_via_tests {
     use lance_graph_contract::action::StateGuard;
     use lance_graph_contract::canonical_node::NodeGuid;
     use lance_graph_contract::kanban::ExecTarget;
+    use lance_graph_contract::mul::{FlowState, TrustTexture};
     use lance_graph_contract::rbac::{ActorId, ClassId, ClassRbac, Operation, RoleId};
 
     const PATIENT: u32 = 0x0901;
@@ -442,7 +446,8 @@ mod dispatch_via_tests {
             &FixtureRbac,
             "dr-house",
             &GateDecision::Hold {
-                reason: "uncertain".into(),
+                texture: TrustTexture::Uncertain,
+                flow: FlowState::Transition,
             },
             &def(None, None),
             &mut i,
@@ -462,7 +467,8 @@ mod dispatch_via_tests {
             &FixtureRbac,
             "dr-house",
             &GateDecision::Block {
-                reason: "veto".into(),
+                texture: TrustTexture::Overconfident,
+                flow: FlowState::Anxiety,
             },
             &def(None, None),
             &mut i,
