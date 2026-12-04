@@ -3,7 +3,6 @@ use medical_document_service::tasks::pdf_extract::{
     generate_medical_summary, process_pdf_with_llm_ocr,
 };
 use std::env;
-use tracing_subscriber;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -33,7 +32,7 @@ async fn main() -> Result<()> {
     println!("Processing PDF: {}", pdf_path);
     println!(
         "API Key: {}...",
-        env::var("OPENROUTER_API_KEY").unwrap()[..10].to_string()
+        &env::var("OPENROUTER_API_KEY").unwrap()[..10]
     );
     println!();
 

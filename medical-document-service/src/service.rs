@@ -154,16 +154,16 @@ async fn start_workflow(state: &AppState, session_id: &str) -> ApiResult<Value> 
             );
 
             // If workflow completed immediately, update session to reflect completion
-            if matches!(result.status, ExecutionStatus::Completed) {
-                if let Ok(Some(mut session)) = state.session_storage.get(session_id).await {
-                    session.context.set("workflow_completed", true).await;
-                    session.current_task_id = "completed".to_string();
-                    if let Err(e) = state.session_storage.save(session).await {
-                        error!(
-                            "Failed to save completion status for session {}: {}",
-                            session_id, e
-                        );
-                    }
+            if matches!(result.status, ExecutionStatus::Completed)
+                && let Ok(Some(mut session)) = state.session_storage.get(session_id).await
+            {
+                session.context.set("workflow_completed", true).await;
+                session.current_task_id = "completed".to_string();
+                if let Err(e) = state.session_storage.save(session).await {
+                    error!(
+                        "Failed to save completion status for session {}: {}",
+                        session_id, e
+                    );
                 }
             }
 
@@ -340,16 +340,16 @@ async fn resume_workflow_with_feedback(state: &AppState, session_id: &str) -> Ap
             );
 
             // If workflow completed, update session to reflect completion
-            if matches!(result.status, ExecutionStatus::Completed) {
-                if let Ok(Some(mut session)) = state.session_storage.get(session_id).await {
-                    session.context.set("workflow_completed", true).await;
-                    session.current_task_id = "completed".to_string();
-                    if let Err(e) = state.session_storage.save(session).await {
-                        error!(
-                            "Failed to save completion status for session {}: {}",
-                            session_id, e
-                        );
-                    }
+            if matches!(result.status, ExecutionStatus::Completed)
+                && let Ok(Some(mut session)) = state.session_storage.get(session_id).await
+            {
+                session.context.set("workflow_completed", true).await;
+                session.current_task_id = "completed".to_string();
+                if let Err(e) = state.session_storage.save(session).await {
+                    error!(
+                        "Failed to save completion status for session {}: {}",
+                        session_id, e
+                    );
                 }
             }
 
@@ -376,11 +376,11 @@ fn build_feedback_response(session_id: &str, result: graph_flow::ExecutionResult
         "execution_status": format!("{:?}", result.status)
     });
 
-    if matches!(result.status, ExecutionStatus::Completed) {
-        if let Some(research_summary) = result.response {
-            response["research_summary"] = json!(research_summary);
-            response["message"] = json!("Medical document analysis completed successfully");
-        }
+    if matches!(result.status, ExecutionStatus::Completed)
+        && let Some(research_summary) = result.response
+    {
+        response["research_summary"] = json!(research_summary);
+        response["message"] = json!("Medical document analysis completed successfully");
     }
 
     response

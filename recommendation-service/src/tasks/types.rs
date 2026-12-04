@@ -12,6 +12,7 @@ pub struct ValidationResult {
 
 /// Movie data structure for search results
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)]
 pub struct Movie {
     pub id: i32,
     pub title: String,

@@ -101,7 +101,7 @@ impl Task for ValidationTask {
             );
             return Err(TaskExecutionFailed(format!(
                 "Maximum retry attempts ({}) exceeded. Last validation comment: {:?}",
-                MAX_RETRIES, &validation_result.comment
+                MAX_RETRIES, validation_result.comment
             )));
         }
 
