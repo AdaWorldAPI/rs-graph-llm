@@ -17,13 +17,7 @@ z8run-core = { path = "../../../z8run/crates/z8run-core" }
 z8run-lance = { path = "../../../z8run/crates/z8run-lance" }
 async-trait = "0.1"
 serde_json = "1.0"
-uuid = { version = "1", features = ["v7", "serde"] }
-# The scheduler (`schedule`): fire times from z8run's cron, signed approvals.
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
-chrono-tz = "0.10"
-ed25519-dalek = "2"
-serde = { version = "1", features = ["derive"] }
-sha2 = "0.10"
+uuid = { version = "1", features = ["v7"] }
 
 [dev-dependencies]
 tokio = { version = "1.40", features = ["macros", "rt-multi-thread"] }
