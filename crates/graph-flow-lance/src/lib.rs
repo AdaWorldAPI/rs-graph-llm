@@ -8,6 +8,7 @@
 //! | LangGraph | rs-graph-llm `graph-flow` | stateful graphs, sessions, pauses |
 //! | LangChain | Rig, behind [`llm::Completion`] | models, tools, retrieval |
 //! | the engine | lance-graph-report, Quack, mask-risc | DuckDB-shaped plans, mask and fold execution |
+//! | the scheduler | [`schedule`] | task lists fired by z8run's cron, each run gated by a signed approval |
 //!
 //! The seam between orchestration and the engine carries one thing, a handle:
 //!
@@ -48,6 +49,7 @@
 #![forbid(unsafe_code)]
 
 pub mod llm;
+pub mod schedule;
 pub mod tasks;
 pub mod z8run;
 
