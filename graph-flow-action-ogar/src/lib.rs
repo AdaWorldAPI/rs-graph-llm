@@ -191,7 +191,7 @@ mod tests {
             object_class: MARS_MACHINE,
             exec: ExecTarget::Native,
             guard: None,
-            required_role: Some("automation_operator"),
+            access: lance_graph_contract::action::ActionAccess::Restricted("automation_operator"),
             overrides: None,
         }
     }
