@@ -114,7 +114,7 @@ mod tests {
             object_class: PATIENT,
             exec: ExecTarget::Native,
             guard: None,
-            required_role: Some("physician"),
+            access: lance_graph_contract::action::ActionAccess::Restricted("physician"),
             overrides: None,
         }]
     }

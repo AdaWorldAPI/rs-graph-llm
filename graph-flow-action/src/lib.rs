@@ -8,19 +8,25 @@
 //!
 //! - **Cold path (hard floor)** — the irreversible lifecycle gates
 //!   `{ RBAC · Libet do/don't · Rubikon letzte Phase · SLA }`. These are
-//!   `contract::action::ActionInvocation::commit`, which adjudicates, in order:
-//!   def-match → **RBAC** (`ActionDef.required_role` vs `ActorContext`) →
-//!   **state guard** (Libet do/don't) → **MUL impact** (the Rubicon crossing:
-//!   `Flow → Committed`, `Hold → Pending`, `Block → Cancelled`).
+//!   `contract::action::ActionInvocation::commit_via`, the one authoritative
+//!   gate (decision ACTION-GATE, 2026-10-20), which adjudicates, in order:
+//!   def-match → **access** (`ActionDef.access`: `Public`, or
+//!   `Restricted(role)` held by the actor AND granted by the `ClassRbac`
+//!   registry) → **state guard** (Libet do/don't) → **MUL impact** (the
+//!   Rubicon crossing: `Flow → Committed`, `Hold → Pending`,
+//!   `Block → Cancelled`).
 //! - **MUL (the one soft window)** — `contract::mul::GateDecision`, passed as
 //!   `impact`; deliberated *before* the Libet veto, by the planner / cognition.
 //! - **Hot path (execution)** — [`ActionHandler::handle`], reached only when the
 //!   cold path returns `Committed`.
 //!
 //! This crate adds the **kgV plug** ([`ActionHandler`]) and the thin
-//! [`dispatch`] that wires *routing* (capability / applicability) → the cold
-//! floor (`commit`) → the hot `handle`. HIRO / Bardioc / rig dock by writing
-//! `impl ActionHandler`.
+//! [`dispatch_via`] that wires *routing* (capability / applicability) → the
+//! cold floor (`commit_via`) → the hot `handle`. HIRO / Bardioc / rig dock by
+//! writing `impl ActionHandler`.
+//!
+//! `Committed` means the gate admitted the action, not that its effect
+//! executed or durably landed.
 //!
 //! # The invariant (`I-ACTIONHANDLER-IS-KGV-NOT-CHOKEPOINT`)
 //!
@@ -28,26 +34,26 @@
 //! interface every executor fits into. **Thinking stays wide and upstream; it
 //! does not crawl under this waist.** A `ThinkingStyle` (or any cognition type)
 //! imported into this crate is a **structural violation** — the dependency list
-//! is intentionally `contract`-only, and the governance lives in `dispatch`, not
-//! in the trait, so an executor implements *only* `handle()` and never drags the
-//! cold path or the MUL window.
+//! is intentionally `contract`-only, and the governance lives in
+//! `dispatch_via`, not in the trait, so an executor implements *only*
+//! `handle()` and never drags the cold path or the MUL window.
 
 #![forbid(unsafe_code)]
 
 use lance_graph_contract::action::{ActionDef, ActionInvocation, ActionState};
-use lance_graph_contract::auth::ActorContext;
 use lance_graph_contract::mul::GateDecision;
+use lance_graph_contract::rbac::{ActorId, ClassRbac};
 
 /// The minimal executor port — the *kleinste gemeinsame Vielfache* every
 /// executor (HIRO / Bardioc / rig) fits into. It carries only what **every**
 /// executor needs; anything richer stops it being the kgV. The governance (cold
-/// path + MUL) is in [`dispatch`], **not** here — so an `impl ActionHandler`
+/// path + MUL) is in [`dispatch_via`], **not** here — so an `impl ActionHandler`
 /// drags neither RBAC nor cognition.
 pub trait ActionHandler {
     /// The `auth_store` classid (`0x0B01`) this handler authorizes through — its
     /// `Configuration` membrane (HIRO `ActionHandler → Configuration`). Pure
     /// provenance: the actual RBAC adjudication is the cold path's
-    /// (`ActionDef.required_role` against the `ActorContext`).
+    /// (`ActionDef.access` against the `ClassRbac` registry).
     fn configuration(&self) -> u32;
 
     /// `ActionCapability` — *can this handler execute this `ActionDef` at all?*
@@ -59,17 +65,17 @@ pub trait ActionHandler {
     fn applicability(&self, inv: &ActionInvocation) -> bool;
 
     /// The hot path — the consummated act. Reached **only** after the cold path
-    /// (`commit`) returns `Committed`. The executor runs the body here
+    /// (`commit_via`) returns `Committed`. The executor runs the body here
     /// (lancedb / surreal-kv-lance / an LLM call / a shell command).
     fn handle(&self, action: &ActionDef, inv: &mut ActionInvocation) -> HandlerOutcome;
 }
 
-/// The outcome of a [`dispatch`] — each variant names which layer decided.
+/// The outcome of a [`dispatch_via`] — each variant names which layer decided.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HandlerOutcome {
     /// The hot path ran (`Committed` → `handle`).
     Done,
-    /// The cold path refused: def-mismatch or **RBAC** (`required_role`) — the
+    /// The cold path refused: def-mismatch or **access** (`ActionAccess`) — the
     /// invocation is `Failed`. Fail-closed.
     Denied,
     /// **MUL `Hold`** — the soft window deferred; the invocation stays `Pending`
@@ -85,227 +91,13 @@ pub enum HandlerOutcome {
 
 /// Run an action through **routing → cold floor → hot path**.
 ///
-/// 1. **Routing** (kgV handler's own cheap checks): `capability` ∧
-///    `applicability`. False ⇒ [`HandlerOutcome::NotApplicable`] — the cold path
-///    is never consulted, the invocation is untouched.
-/// 2. **Cold floor** ([`ActionInvocation::commit`]): the whole hard lifecycle —
-///    def-match → RBAC (`required_role` vs `actor`) → state guard
-///    (`guard_field_value`) → MUL impact (`gate`). Returns the [`ActionState`].
-/// 3. **Hot path**: only on `Committed` do we call [`ActionHandler::handle`].
-///
-/// `gate` is the MUL [`GateDecision`] (the soft window, decided upstream);
-/// `guard_field_value` is the current value of `action.guard.field` on the
-/// target (the Core holds no object state — `I-VSA-IDENTITIES`); `now_millis`
-/// stamps the commit (the SLA/HLC clock).
-#[must_use]
-pub fn dispatch<H: ActionHandler>(
-    handler: &H,
-    actor: &ActorContext,
-    gate: &GateDecision,
-    action: &ActionDef,
-    inv: &mut ActionInvocation,
-    guard_field_value: Option<&str>,
-    now_millis: u64,
-) -> HandlerOutcome {
-    // 1. Routing — is this the right handler for this action/instance? Cheap,
-    //    local, no authorization. (HIRO ActionCapability ∧ ActionApplicability.)
-    if !handler.capability(action) || !handler.applicability(inv) {
-        return HandlerOutcome::NotApplicable;
-    }
-    // 2. Cold floor — commit() IS { def-match · RBAC · Libet · Rubikon@SLA }.
-    //    MUL's GateDecision rides in as `gate` (the one soft window).
-    match inv.commit(action, actor, gate, guard_field_value, now_millis) {
-        // 3. Hot path — only a committed (Rubicon-crossed) action executes.
-        ActionState::Committed => handler.handle(action, inv),
-        ActionState::Pending => HandlerOutcome::Postponed, // MUL Hold
-        ActionState::Cancelled => HandlerOutcome::Escalated, // MUL Block / guard veto
-        ActionState::Failed => HandlerOutcome::Denied,     // def-mismatch / RBAC
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use lance_graph_contract::action::StateGuard;
-    use lance_graph_contract::canonical_node::NodeGuid;
-    use lance_graph_contract::kanban::ExecTarget;
-    use lance_graph_contract::mul::{FlowState, TrustTexture};
-
-    const PATIENT: u32 = 0x0901;
-
-    /// A trivial executor that records nothing — `handle` returns `Done`.
-    struct EchoHandler {
-        can: bool,
-    }
-    impl ActionHandler for EchoHandler {
-        fn configuration(&self) -> u32 {
-            0x0B01 // auth_store
-        }
-        fn capability(&self, _a: &ActionDef) -> bool {
-            self.can
-        }
-        fn applicability(&self, _inv: &ActionInvocation) -> bool {
-            true
-        }
-        fn handle(&self, _a: &ActionDef, _inv: &mut ActionInvocation) -> HandlerOutcome {
-            HandlerOutcome::Done
-        }
-    }
-
-    fn def(required_role: Option<&'static str>, guard: Option<StateGuard>) -> ActionDef {
-        ActionDef {
-            predicate: "approve",
-            object_class: PATIENT,
-            exec: ExecTarget::Native,
-            guard,
-            required_role,
-            overrides: None,
-        }
-    }
-
-    fn inv() -> ActionInvocation {
-        ActionInvocation::pending(
-            PATIENT,
-            "approve",
-            NodeGuid::new(PATIENT, 0, 0, 0, 0, 0),
-            1,
-            0,
-            0,
-        )
-    }
-
-    fn actor(roles: &[&str]) -> ActorContext {
-        ActorContext::new(
-            "user-1".into(),
-            0,
-            roles.iter().map(|s| (*s).to_string()).collect(),
-        )
-    }
-
-    #[test]
-    fn authorized_flow_commits_and_handles() {
-        let h = EchoHandler { can: true };
-        let mut i = inv();
-        let out = dispatch(
-            &h,
-            &actor(&["physician"]),
-            &GateDecision::Flow,
-            &def(Some("physician"), None),
-            &mut i,
-            None,
-            1000,
-        );
-        assert_eq!(out, HandlerOutcome::Done);
-        assert_eq!(i.state, ActionState::Committed);
-    }
-
-    #[test]
-    fn cold_path_rbac_denies_wrong_role() {
-        let h = EchoHandler { can: true };
-        let mut i = inv();
-        let out = dispatch(
-            &h,
-            &actor(&["cashier"]), // lacks "physician"
-            &GateDecision::Flow,
-            &def(Some("physician"), None),
-            &mut i,
-            None,
-            1000,
-        );
-        assert_eq!(out, HandlerOutcome::Denied);
-        assert_eq!(i.state, ActionState::Failed);
-    }
-
-    #[test]
-    fn mul_hold_postpones() {
-        let h = EchoHandler { can: true };
-        let mut i = inv();
-        let out = dispatch(
-            &h,
-            &actor(&[]),
-            &GateDecision::Hold {
-                texture: TrustTexture::Uncertain,
-                flow: FlowState::Transition,
-            },
-            &def(None, None),
-            &mut i,
-            None,
-            1000,
-        );
-        assert_eq!(out, HandlerOutcome::Postponed);
-        assert_eq!(i.state, ActionState::Pending);
-    }
-
-    #[test]
-    fn mul_block_escalates() {
-        let h = EchoHandler { can: true };
-        let mut i = inv();
-        let out = dispatch(
-            &h,
-            &actor(&[]),
-            &GateDecision::Block {
-                texture: TrustTexture::Overconfident,
-                flow: FlowState::Anxiety,
-            },
-            &def(None, None),
-            &mut i,
-            None,
-            1000,
-        );
-        assert_eq!(out, HandlerOutcome::Escalated);
-        assert_eq!(i.state, ActionState::Cancelled);
-    }
-
-    #[test]
-    fn libet_state_guard_unsatisfied_escalates() {
-        let h = EchoHandler { can: true };
-        let mut i = inv();
-        // guard wants status == "ready"; we supply None → veto (Cancelled).
-        let out = dispatch(
-            &h,
-            &actor(&[]),
-            &GateDecision::Flow,
-            &def(
-                None,
-                Some(StateGuard {
-                    field: "status",
-                    value: "ready",
-                }),
-            ),
-            &mut i,
-            None,
-            1000,
-        );
-        assert_eq!(out, HandlerOutcome::Escalated);
-    }
-
-    #[test]
-    fn not_applicable_never_consults_the_cold_path() {
-        let h = EchoHandler { can: false }; // capability false → routing miss
-        let mut i = inv();
-        let out = dispatch(
-            &h,
-            &actor(&[]),
-            &GateDecision::Flow,
-            &def(None, None),
-            &mut i,
-            None,
-            1000,
-        );
-        assert_eq!(out, HandlerOutcome::NotApplicable);
-        assert_eq!(i.state, ActionState::Pending); // untouched — never committed
-    }
-}
-
-use lance_graph_contract::rbac::{ActorId, ClassRbac};
-
-/// Run an action through **routing → cold floor (ClassRbac path) → hot path**.
-///
-/// The ClassRbac-driven sibling of [`dispatch`]: identical three-layer structure but
-/// the cold floor is [`ActionInvocation::commit_via`] — which resolves RBAC through
-/// the grant table (`ClassRbac::actor_roles` → `ClassRbac::grant_permits`) rather
-/// than the `ActorContext` role-set. The admin must hold an explicit granted role on
-/// the action's class; no `ActorContext` fallback here.
+/// The one dispatch path. The cold floor is [`ActionInvocation::commit_via`],
+/// which resolves access through the grant table (`ClassRbac::actor_roles` →
+/// `ClassRbac::grant_permits`). An admin must hold an explicitly granted role on
+/// the action's class; there is no `ActorContext` fallback. (The former
+/// `dispatch`, which went through the deprecated `commit`, is removed: it had no
+/// caller outside its own tests, and under ACTION-GATE it could no longer
+/// authorize a `Restricted` action.)
 ///
 /// 1. **Routing**: `capability` ∧ `applicability`. False ⇒ [`HandlerOutcome::NotApplicable`].
 /// 2. **Cold floor** ([`ActionInvocation::commit_via`]): def-match → ClassRbac grant →
@@ -337,18 +129,30 @@ pub fn dispatch_via<H: ActionHandler, R: ClassRbac>(
 #[cfg(test)]
 mod dispatch_via_tests {
     use super::*;
-    use lance_graph_contract::action::StateGuard;
+    use lance_graph_contract::action::{ActionAccess, StateGuard};
     use lance_graph_contract::canonical_node::NodeGuid;
     use lance_graph_contract::kanban::ExecTarget;
     use lance_graph_contract::mul::{FlowState, TrustTexture};
     use lance_graph_contract::rbac::{ActorId, ClassId, ClassRbac, Operation, RoleId};
+    use std::cell::Cell;
 
     const PATIENT: u32 = 0x0901;
 
-    struct EchoHandler {
+    /// Records how often the hot path ran, so a refusal can be shown never to
+    /// reach `handle`.
+    struct CountingHandler {
         can: bool,
+        handled: Cell<u32>,
     }
-    impl ActionHandler for EchoHandler {
+    impl CountingHandler {
+        fn new(can: bool) -> Self {
+            Self {
+                can,
+                handled: Cell::new(0),
+            }
+        }
+    }
+    impl ActionHandler for CountingHandler {
         fn configuration(&self) -> u32 {
             0x0B01
         }
@@ -359,6 +163,7 @@ mod dispatch_via_tests {
             true
         }
         fn handle(&self, _a: &ActionDef, _inv: &mut ActionInvocation) -> HandlerOutcome {
+            self.handled.set(self.handled.get() + 1);
             HandlerOutcome::Done
         }
     }
@@ -379,13 +184,15 @@ mod dispatch_via_tests {
         }
     }
 
-    fn def(required_role: Option<&'static str>, guard: Option<StateGuard>) -> ActionDef {
+    const PHYSICIAN: ActionAccess = ActionAccess::Restricted("physician");
+
+    fn def(access: ActionAccess, guard: Option<StateGuard>) -> ActionDef {
         ActionDef {
             predicate: "approve",
             object_class: PATIENT,
             exec: ExecTarget::Native,
             guard,
-            required_role,
+            access,
             overrides: None,
         }
     }
@@ -401,99 +208,168 @@ mod dispatch_via_tests {
         )
     }
 
-    #[test]
-    fn via_authorized_flow_commits_and_handles() {
-        let h = EchoHandler { can: true };
-        let mut i = inv();
-        let out = dispatch_via(
-            &h,
-            &FixtureRbac,
-            "dr-house",
-            &GateDecision::Flow,
-            &def(Some("physician"), None),
-            &mut i,
-            None,
-            1000,
-        );
-        assert_eq!(out, HandlerOutcome::Done);
-        assert_eq!(i.state, ActionState::Committed);
+    fn run(
+        h: &CountingHandler,
+        actor: ActorId<'_>,
+        gate: &GateDecision,
+        action: &ActionDef,
+        i: &mut ActionInvocation,
+        guard_value: Option<&str>,
+    ) -> HandlerOutcome {
+        dispatch_via(h, &FixtureRbac, actor, gate, action, i, guard_value, 1000)
     }
 
     #[test]
-    fn via_ungranted_actor_denied() {
-        let h = EchoHandler { can: true };
+    fn via_authorized_flow_commits_and_handles() {
+        let h = CountingHandler::new(true);
         let mut i = inv();
-        let out = dispatch_via(
+        let out = run(
             &h,
-            &FixtureRbac,
-            "unknown-user", // not in fixture → no roles → no grant
+            "dr-house",
             &GateDecision::Flow,
-            &def(Some("physician"), None),
+            &def(PHYSICIAN, None),
             &mut i,
             None,
-            1000,
+        );
+        assert_eq!(out, HandlerOutcome::Done);
+        assert_eq!(i.state, ActionState::Committed);
+        assert_eq!(h.handled.get(), 1);
+    }
+
+    /// A refused invocation never reaches the hot path: the actor holds no
+    /// granted role, the gate says `Failed`, and `handle` is not called.
+    #[test]
+    fn via_ungranted_actor_denied_and_handler_not_called() {
+        let h = CountingHandler::new(true);
+        let mut i = inv();
+        let out = run(
+            &h,
+            "unknown-user",
+            &GateDecision::Flow,
+            &def(PHYSICIAN, None),
+            &mut i,
+            None,
         );
         assert_eq!(out, HandlerOutcome::Denied);
         assert_eq!(i.state, ActionState::Failed);
+        assert_eq!(h.handled.get(), 0, "a refusal must never reach handle");
+    }
+
+    /// A role the actor holds but the action does not name is refused too.
+    #[test]
+    fn via_other_role_denied_and_handler_not_called() {
+        let h = CountingHandler::new(true);
+        let mut i = inv();
+        let action = def(ActionAccess::Restricted("cashier"), None);
+        let out = run(&h, "dr-house", &GateDecision::Flow, &action, &mut i, None);
+        assert_eq!(out, HandlerOutcome::Denied);
+        assert_eq!(h.handled.get(), 0);
+    }
+
+    /// Explicit `Public`: an actor unknown to the registry is admitted, and
+    /// the handler runs once.
+    #[test]
+    fn via_explicit_public_admits_any_actor() {
+        let h = CountingHandler::new(true);
+        let mut i = inv();
+        let action = def(ActionAccess::Public, None);
+        let out = run(
+            &h,
+            "unknown-user",
+            &GateDecision::Flow,
+            &action,
+            &mut i,
+            None,
+        );
+        assert_eq!(out, HandlerOutcome::Done);
+        assert_eq!(h.handled.get(), 1);
+    }
+
+    /// `Public` still runs the state guard: an unsatisfied guard escalates
+    /// and the handler is not called.
+    #[test]
+    fn via_public_still_vetoed_by_the_state_guard() {
+        let h = CountingHandler::new(true);
+        let mut i = inv();
+        let guard = Some(StateGuard {
+            field: "status",
+            value: "ready",
+        });
+        let out = run(
+            &h,
+            "unknown-user",
+            &GateDecision::Flow,
+            &def(ActionAccess::Public, guard),
+            &mut i,
+            None,
+        );
+        assert_eq!(out, HandlerOutcome::Escalated);
+        assert_eq!(h.handled.get(), 0);
+    }
+
+    #[test]
+    fn via_libet_state_guard_unsatisfied_escalates() {
+        let h = CountingHandler::new(true);
+        let mut i = inv();
+        let guard = Some(StateGuard {
+            field: "status",
+            value: "ready",
+        });
+        let out = run(
+            &h,
+            "dr-house",
+            &GateDecision::Flow,
+            &def(PHYSICIAN, guard),
+            &mut i,
+            None,
+        );
+        assert_eq!(out, HandlerOutcome::Escalated);
+        assert_eq!(i.state, ActionState::Cancelled);
+        assert_eq!(h.handled.get(), 0);
     }
 
     #[test]
     fn via_mul_hold_postpones() {
-        let h = EchoHandler { can: true };
+        let h = CountingHandler::new(true);
         let mut i = inv();
-        let out = dispatch_via(
-            &h,
-            &FixtureRbac,
-            "dr-house",
-            &GateDecision::Hold {
-                texture: TrustTexture::Uncertain,
-                flow: FlowState::Transition,
-            },
-            &def(None, None),
-            &mut i,
-            None,
-            1000,
-        );
+        let hold = GateDecision::Hold {
+            texture: TrustTexture::Uncertain,
+            flow: FlowState::Transition,
+        };
+        let out = run(&h, "dr-house", &hold, &def(PHYSICIAN, None), &mut i, None);
         assert_eq!(out, HandlerOutcome::Postponed);
         assert_eq!(i.state, ActionState::Pending);
+        assert_eq!(h.handled.get(), 0);
     }
 
     #[test]
     fn via_mul_block_escalates() {
-        let h = EchoHandler { can: true };
+        let h = CountingHandler::new(true);
         let mut i = inv();
-        let out = dispatch_via(
-            &h,
-            &FixtureRbac,
-            "dr-house",
-            &GateDecision::Block {
-                texture: TrustTexture::Overconfident,
-                flow: FlowState::Anxiety,
-            },
-            &def(None, None),
-            &mut i,
-            None,
-            1000,
-        );
+        let block = GateDecision::Block {
+            texture: TrustTexture::Overconfident,
+            flow: FlowState::Anxiety,
+        };
+        let out = run(&h, "dr-house", &block, &def(PHYSICIAN, None), &mut i, None);
         assert_eq!(out, HandlerOutcome::Escalated);
         assert_eq!(i.state, ActionState::Cancelled);
+        assert_eq!(h.handled.get(), 0);
     }
 
     #[test]
     fn via_not_applicable_never_consults_cold_path() {
-        let h = EchoHandler { can: false };
+        let h = CountingHandler::new(false);
         let mut i = inv();
-        let out = dispatch_via(
+        let out = run(
             &h,
-            &FixtureRbac,
             "dr-house",
             &GateDecision::Flow,
-            &def(None, None),
+            &def(PHYSICIAN, None),
             &mut i,
             None,
-            1000,
         );
         assert_eq!(out, HandlerOutcome::NotApplicable);
         assert_eq!(i.state, ActionState::Pending); // untouched
+        assert_eq!(h.handled.get(), 0);
     }
 }

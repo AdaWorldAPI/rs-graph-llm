@@ -93,7 +93,7 @@ impl Auth {
 /// [`ActionParam`] signature (from B2-lift's `lift_registration`).
 pub struct Route {
     /// The gated action definition. `predicate` is matched against the wire
-    /// `capability`; `object_class` / `guard` / `required_role` drive the gate.
+    /// `capability`; `object_class` / `guard` / `access` drive the gate.
     pub action: ActionDef,
     /// The capability's parameter signature — what `bind_parameters` validates
     /// the engine's `parameters` against (mandatory present, defaults filled).
@@ -780,7 +780,9 @@ mod tests {
                 object_class: MARS_MACHINE,
                 exec: ExecTarget::Native,
                 guard: None,
-                required_role: Some("automation_operator"),
+                access: lance_graph_contract::action::ActionAccess::Restricted(
+                    "automation_operator",
+                ),
                 overrides: None,
             },
             signature: vec![ActionParam {
@@ -1024,7 +1026,9 @@ mod tests {
                 object_class,
                 exec: ExecTarget::Native,
                 guard: None,
-                required_role: Some("automation_operator"),
+                access: lance_graph_contract::action::ActionAccess::Restricted(
+                    "automation_operator",
+                ),
                 overrides: None,
             };
             Self {
@@ -1156,7 +1160,7 @@ mod tests {
         object_class: MARS_MACHINE,
         exec: ExecTarget::Native,
         guard: None,
-        required_role: Some("automation_operator"),
+        access: lance_graph_contract::action::ActionAccess::Restricted("automation_operator"),
         overrides: None,
     }];
     const RESOURCE_ACTIONS: &[ActionDef] = &[ActionDef {
@@ -1164,7 +1168,7 @@ mod tests {
         object_class: MARS_RESOURCE,
         exec: ExecTarget::Native,
         guard: None,
-        required_role: Some("automation_operator"),
+        access: lance_graph_contract::action::ActionAccess::Restricted("automation_operator"),
         overrides: None,
     }];
     const ACTION_REGISTRY: &[ClassActions] = &[
