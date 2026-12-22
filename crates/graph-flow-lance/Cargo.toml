@@ -15,9 +15,23 @@ lance-graph-report = { path = "../../../lance-graph/crates/lance-graph-report" }
 # z8run flow mints resolves in a graph-flow graph and the other way round.
 z8run-core = { path = "../../../z8run/crates/z8run-core" }
 z8run-lance = { path = "../../../z8run/crates/z8run-lance" }
+# The kanban loop. lance-graph runs it alone; `board` only asks it to go on.
+lance-graph-contract = { path = "../../../lance-graph/crates/lance-graph-contract" }
+lance-graph-flow = { path = "../../../lance-graph/crates/lance-graph-flow", features = ["cycle"] }
+lance-graph-planner = { path = "../../../lance-graph/crates/lance-graph-planner" }
+lance-graph-supervisor = { path = "../../../lance-graph/crates/lance-graph-supervisor", features = ["cycle-driver"] }
 async-trait = "0.1"
 serde_json = "1.0"
+tokio = { version = "1.40", features = ["sync"] }
 uuid = { version = "1", features = ["v7"] }
 
 [dev-dependencies]
-tokio = { version = "1.40", features = ["macros", "rt-multi-thread"] }
+causal-edge = { path = "../../../lance-graph/crates/causal-edge" }
+lance-graph-dt64 = { path = "../../../lance-graph/crates/lance-graph-dt64" }
+lance-graph-thought-git = { path = "../../../lance-graph/crates/lance-graph-thought-git", default-features = false }
+tokio = { version = "1.40", features = ["macros", "rt-multi-thread", "time"] }
+
+# lance-graph-flow's own patch does not reach this crate. Without it a second
+# ndarray, from git, joins the path one.
+[patch."https://github.com/AdaWorldAPI/ndarray"]
+ndarray = { path = "../../../ndarray" }

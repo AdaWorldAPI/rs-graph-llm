@@ -36,6 +36,7 @@
 //! | state channel with a reducer | a measure: fold states with an identity and an associative, commutative merge |
 //! | `Send` fan-out, then reduce | an axis over a [`lance_graph_report::CoordSpec::MaskSet`]: one member per branch, one fold for all branches, the reduce is the merge along that axis |
 //! | checkpointer | graph-flow `SessionStorage` holding handles, checked against the source generation on resume |
+//! | subgraph with its own state | [`board::BoardTask`]: lance-graph's kanban loop goes on with one mailbox; the session keeps its phase |
 //! | `interrupt` | `NextAction::WaitForInput`; inside z8run, a session handle on the node's `waiting` port |
 //! | node that calls a model | [`llm::LlmTask`]: the model sees the materialized export only |
 //!
@@ -47,10 +48,12 @@
 
 #![forbid(unsafe_code)]
 
+pub mod board;
 pub mod llm;
 pub mod tasks;
 pub mod z8run;
 
+pub use board::{board_handle, serve, BoardHandle, BoardTask, Evidence, Served};
 pub use llm::{Completion, LlmTask};
 pub use tasks::{LanceOp, LanceTask, DEFAULT_KEY, MATERIALIZED_KEY};
 pub use z8run::{register_graph_flow_node, GraphFlowHost, NODE_TYPE, SESSION_KIND};
