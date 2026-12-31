@@ -1,0 +1,6 @@
+[
+  [{ "name": "relation", "words": ["belongs_to", "is_a", "follows", "becomes", "causes", "enables", "prevents", "supports", "contradicts", "refines"] }],
+  [{ "name": "causality", "words": ["observed", "causal", "intervention", "counterfactual"] }],
+  [{ "name": "level", "words": ["observation", "insight", "structure", "generalization", "axiom"] }],
+  []
+]

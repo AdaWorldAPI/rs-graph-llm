@@ -1,0 +1,19 @@
+[package]
+name = "rig-microcode"
+version = "0.1.0"
+edition = "2024"
+description = "Lets a model speak in statements of eight bytes, through Rig: named fields for the model, bytes for everybody else."
+license = "MIT"
+publish = false
+
+[dependencies]
+rig = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+
+[dev-dependencies]
+graph-flow = { path = "../../graph-flow", features = ["rig-ring"] }
+rig = { workspace = true, features = ["test-utils"] }
+rig-reqwest = { workspace = true }
+tokio = { workspace = true }
