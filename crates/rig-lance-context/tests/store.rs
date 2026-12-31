@@ -1,14 +1,17 @@
-use std::sync::Arc;
-
 use rig::{
-    Embed, OneOrMany,
+    Embed, Model,
     completion::Message,
-    embeddings::{EmbedError, Embedding, EmbeddingError, EmbeddingModel, TextEmbedder},
-    memory::ConversationMemory,
+    driver::{Exchange, Local, Opened, Opening, Step, Transport},
+    embeddings::{EmbedError, Embedding, EmbeddingResponse, TextEmbedder},
+    error::ProviderError,
+    operation,
+    prelude::ModelExt,
+    test_utils::{MockRuntime, MockScript, MockTurn},
     vector_store::{
-        InsertDocuments, VectorStoreError, VectorStoreIndex,
+        InsertDocuments, VectorSearchResult, VectorStoreError, VectorStoreIndex,
         request::{Filter, SearchFilter, VectorSearchRequest},
     },
+    wire::Capabilities,
 };
 use rig_lance_context::{
     Conversations, Documents, Shared, share,
@@ -23,30 +26,24 @@ struct Words;
 
 const WORDS: [&str; 6] = ["rook", "endgame", "castle", "coffee", "beans", "roast"];
 
-impl EmbeddingModel for Words {
-    const MAX_DOCUMENTS: usize = 64;
-    type Client = ();
+type Counting = Local<operation::Embedding>;
 
-    fn make(_: &(), _: impl Into<String>, _: Option<usize>) -> Self {
-        Self
-    }
+fn words() -> Model<Counting, Words> {
+    let able = Capabilities::embedding(64, WORDS.len());
+    Model::new(Local::new("words").with_capabilities(able), Words)
+}
 
-    fn ndims(&self) -> usize {
-        WORDS.len()
-    }
+fn count(document: String) -> Embedding {
+    let count = |word: &&str| document.split_whitespace().filter(|w| w == word).count();
+    let vec = WORDS.iter().map(|word| count(word) as f64).collect();
+    Embedding { document, vec }
+}
 
-    async fn embed_texts(
-        &self,
-        texts: impl IntoIterator<Item = String> + Send,
-    ) -> Result<Vec<Embedding>, EmbeddingError> {
-        Ok(texts
-            .into_iter()
-            .map(|document| {
-                let count = |word: &&str| document.split_whitespace().filter(|w| w == word).count();
-                let vec = WORDS.iter().map(|word| count(word) as f64).collect();
-                Embedding { document, vec }
-            })
-            .collect())
+impl Transport<Counting> for Words {
+    fn send(&self, texts: Vec<String>, _: Exchange) -> Opening<Step<operation::Embedding>> {
+        let answer = EmbeddingResponse::new(texts.into_iter().map(count).collect());
+        let end = [Ok::<_, ProviderError>(Step::End(answer))];
+        Opening::ready(Opened::new(futures::stream::iter(end)))
     }
 }
 
@@ -95,36 +92,32 @@ async fn open(dir: &tempfile::TempDir, metric: DistanceMetric) -> Shared {
     share(store.await.unwrap())
 }
 
-async fn documents(store: &Shared) -> Documents<Words> {
-    let documents = Documents::new(store.clone(), Words).await.unwrap();
+async fn documents(store: &Shared) -> Documents {
+    let documents = Documents::new(store.clone(), words()).await.unwrap();
     documents.filter_by(["topic"]).unwrap()
 }
 
-async fn put(documents: &Documents<Words>, notes: Vec<Note>) {
+async fn put(documents: &Documents, notes: Vec<Note>) {
     let mut rows = Vec::new();
     for note in notes {
-        let passages = Words.embed_texts(note.parts.clone()).await.unwrap();
-        rows.push((note, OneOrMany::many(passages).unwrap()));
+        let passages = note.parts.iter().cloned().map(count).collect();
+        rows.push((note, passages));
     }
     documents.insert_documents(rows).await.unwrap();
 }
 
-fn ask(query: &str, samples: u64) -> VectorSearchRequest<Filter<Value>> {
-    VectorSearchRequest::builder()
-        .query(query)
-        .samples(samples)
-        .build()
+fn ask(query: &str, samples: u64) -> VectorSearchRequest {
+    VectorSearchRequest::new(query, samples)
 }
 
-fn ask_where(query: &str, filter: Filter<Value>) -> VectorSearchRequest<Filter<Value>> {
-    let ask = VectorSearchRequest::builder().query(query).samples(10);
-    ask.filter(filter).build()
+fn ask_where(query: &str, filter: Filter<Value>) -> VectorSearchRequest {
+    ask(query, 10).with_filter(filter)
 }
 
-fn titles(found: &[(f64, String, Note)]) -> Vec<&str> {
+fn titles(found: &[VectorSearchResult<Note>]) -> Vec<&str> {
     found
         .iter()
-        .map(|(_, _, note)| note.title.as_str())
+        .map(|hit| hit.document.title.as_str())
         .collect()
 }
 
@@ -143,11 +136,11 @@ async fn a_document_comes_back_whole_and_after_a_restart() {
         .await
         .unwrap();
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].2, notes()[2]);
+    assert_eq!(found[0].document, notes()[2]);
     assert!(
-        (found[0].0 - (2.0_f64 / 3.0).sqrt()).abs() < 1e-5,
+        (found[0].score - (2.0_f64 / 3.0).sqrt()).abs() < 1e-5,
         "{}",
-        found[0].0
+        found[0].score
     );
 }
 
@@ -165,8 +158,8 @@ async fn a_document_with_many_passages_is_found_through_any_and_shown_once() {
     assert_eq!(titles(&found), ["Lucena", "Castling"]);
     // Its second passage is the best match here, and the id is the document's.
     let ids = documents.top_n_ids(ask("castle rook", 1)).await.unwrap();
-    assert_eq!(ids[0].1, found[0].1);
-    assert!((ids[0].0 - 1.0).abs() < 1e-6, "{}", ids[0].0);
+    assert_eq!(ids[0].id, found[0].id);
+    assert!((ids[0].score - 1.0).abs() < 1e-6, "{}", ids[0].score);
 }
 
 #[tokio::test]
@@ -174,10 +167,7 @@ async fn a_threshold_is_a_least_similarity() {
     let dir = tempfile::tempdir().unwrap();
     let documents = documents(&open(&dir, DistanceMetric::Cosine).await).await;
     put(&documents, notes()).await;
-    let least = |threshold| {
-        let ask = VectorSearchRequest::builder().query("castle").samples(10);
-        documents.top_n::<Note>(ask.threshold(threshold).build())
-    };
+    let least = |threshold| documents.top_n::<Note>(ask("castle", 10).with_threshold(threshold));
     assert_eq!(titles(&least(0.9).await.unwrap()), ["Castling"]);
     assert_eq!(titles(&least(0.5).await.unwrap()), ["Castling", "Lucena"]);
 }
@@ -225,15 +215,10 @@ async fn a_tenant_finds_and_remembers_only_its_own() {
         Conversations::new(store.clone()).tenant("ada"),
         Conversations::new(store).tenant("jan"),
     );
-    ada.append("talk", vec![Message::user("mine")])
-        .await
-        .unwrap();
+    ada.append("talk", &[Message::user("mine")]).await.unwrap();
     assert!(jan.load("talk").await.unwrap().is_empty());
     jan.clear("talk").await.unwrap();
-    assert_eq!(
-        written(&ada.load("talk").await.unwrap()),
-        written(&[Message::user("mine")])
-    );
+    assert_eq!(ada.load("talk").await.unwrap(), [Message::user("mine")]);
 }
 
 #[tokio::test]
@@ -248,66 +233,86 @@ async fn a_conversation_keeps_its_order_and_only_it_is_cleared() {
                 _ => Message::assistant(format!("{turn}.{n}")),
             })
             .collect();
-        said.extend(messages.clone());
-        talk.append("one", messages).await.unwrap();
+        talk.append("one", &messages).await.unwrap();
+        said.extend(messages);
     }
-    talk.append("two", vec![Message::user("other")])
-        .await
-        .unwrap();
+    talk.append("two", &[Message::user("other")]).await.unwrap();
 
     drop(talk);
     let talk = Conversations::new(open(&dir, DistanceMetric::Cosine).await);
-    assert_eq!(written(&talk.load("one").await.unwrap()), written(&said));
+    assert_eq!(talk.load("one").await.unwrap(), said);
 
     talk.clear("one").await.unwrap();
     assert!(talk.load("one").await.unwrap().is_empty());
-    assert_eq!(
-        written(&talk.load("two").await.unwrap()),
-        written(&[Message::user("other")])
-    );
-    talk.append("one", vec![Message::user("again")])
-        .await
-        .unwrap();
-    assert_eq!(
-        written(&talk.load("one").await.unwrap()),
-        written(&[Message::user("again")])
-    );
+    assert_eq!(talk.load("two").await.unwrap(), [Message::user("other")]);
+    talk.append("one", &[Message::user("again")]).await.unwrap();
+    assert_eq!(talk.load("one").await.unwrap(), [Message::user("again")]);
 }
 
-/// What is in the store of messages. Rig 0.39 reads a text's missing extras back as
-/// empty ones, so its own comparison takes a message for another after one trip.
-fn written(messages: &[Message]) -> Value {
-    serde_json::to_value(messages).unwrap()
-}
-
-/// One store for both, behind the two types an agent holds.
+/// Rig's own agent, which is told by the store what is known and what was said.
 #[tokio::test]
 async fn an_agent_gets_both_from_one_store() {
-    use rig::vector_store::VectorStoreIndexDyn;
     let dir = tempfile::tempdir().unwrap();
     let store = open(&dir, DistanceMetric::Dot).await;
     let documents = documents(&store).await;
     put(&documents, notes()).await;
-    let memory: Arc<dyn ConversationMemory> = Arc::new(Conversations::new(store));
-    memory
-        .append("talk", vec![Message::user("rook")])
-        .await
-        .unwrap();
+    let talks = Conversations::new(store);
+    let best = documents.top_n_ids(ask("rook", 1)).await.unwrap();
+    assert_eq!(best[0].score, 2.0, "a dot product, higher is better");
 
-    let index: Box<dyn VectorStoreIndexDyn> = Box::new(documents);
-    let found = VectorStoreIndexDyn::top_n(&*index, ask("rook", 10))
-        .await
-        .unwrap();
-    assert_eq!(found.len(), 3, "what was said is not a document");
-    assert_eq!(found[0].2["title"], "Lucena");
-    assert_eq!(found[0].0, 2.0, "a dot product, higher is better");
+    let turns = ["Lucena.", "By a bridge."].map(MockTurn::text);
+    let model = Model::<MockScript, MockRuntime>::from_turns(turns);
+    let agent = model.clone().instruct("Be brief.");
+    let agent = agent.dynamic_context(1, documents).build();
+    for asks in ["rook endgame", "coffee"] {
+        let talk = talks.load("talk").await.unwrap();
+        let answer = agent.prompt(asks).history(talk).await.unwrap();
+        talks.append("talk", &answer.messages).await.unwrap();
+    }
+
+    let asked = model.requests();
+    let first = format!("{:?}", asked[0]);
+    assert!(first.contains("Lucena") && !first.contains("Espresso"));
+    let second = format!("{:?}", asked[1]);
+    assert!(second.contains("rook endgame") && second.contains("Espresso"));
+    assert_eq!(talks.load("talk").await.unwrap().len(), 4);
+}
+
+/// Something else in the same store, put there by somebody else.
+#[tokio::test]
+async fn only_documents_are_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir, DistanceMetric::Cosine).await;
+    let documents = documents(&store).await;
+    put(&documents, notes()).await;
+    let mut other = {
+        let store = store.read().await;
+        store.list(Some(1), None).await.unwrap().remove(0)
+    };
+    other.id = rig_lance_context::store::generate_id();
+    other.source = Some("somebody".into());
+    other.relationships.clear();
+    other.embedding = Some(vec![0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
+    store.read().await.add(&[other.clone()]).await.unwrap();
+
+    let ids = documents.top_n_ids(ask("castle", 10)).await.unwrap();
+    assert_eq!(ids.len(), 3);
+    assert!(ids.iter().all(|hit| hit.id != other.id));
+}
+
+#[tokio::test]
+async fn a_document_without_a_vector_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let documents = documents(&open(&dir, DistanceMetric::Cosine).await).await;
+    let row = (notes().remove(0), Vec::new());
+    assert!(documents.insert_documents(vec![row]).await.is_err());
 }
 
 #[tokio::test]
 async fn a_store_that_does_not_fit_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     assert!(
-        Documents::new(open(&dir, DistanceMetric::L2).await, Words)
+        Documents::new(open(&dir, DistanceMetric::L2).await, words())
             .await
             .is_err()
     );

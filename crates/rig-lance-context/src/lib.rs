@@ -1,12 +1,12 @@
 //! lance-context as Rig's store.
 //!
-//! Rig brings an in-memory index, an in-memory conversation memory and a table
-//! layout of its own per database. Here one lance-context store takes all of
-//! their places:
+//! Rig brings an in-memory index, a file store for sessions and a table layout of
+//! its own per database. Here one lance-context store takes all of their places:
 //!
 //! * [`Documents`] is what an agent retrieves from (`VectorStoreIndex`), and
 //!   what documents are put into (`InsertDocuments`).
-//! * [`Conversations`] is what an agent remembers (`ConversationMemory`).
+//! * [`Conversations`] is what was said. Rig's agents remember nothing by
+//!   themselves: whoever asks gives them the talk so far and keeps what came of it.
 //!
 //! Both only use what lance-context offers publicly, the way a search index is
 //! used: rows go in once, a query gives ids, and the text is read last, for the
@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use lance_context_core::{ContextRecord, ContextStore, LIFECYCLE_ACTIVE, generate_id};
+use rig::vector_store::VectorStoreError;
 use tokio::sync::RwLock;
 
 pub use conversations::Conversations;
@@ -83,4 +84,8 @@ fn row(
         payload_checksum: None,
         embedding: None,
     }
+}
+
+fn failed(error: lance_context_core::LanceError) -> VectorStoreError {
+    VectorStoreError::datastore(error)
 }

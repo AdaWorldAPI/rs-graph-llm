@@ -6,7 +6,7 @@ store holds what an agent retrieves from and what it remembers:
 | Rig asks for | Here | Replaces |
 |---|---|---|
 | `VectorStoreIndex`, `InsertDocuments` | `Documents` | the in-memory index, a table layout per database |
-| `ConversationMemory` | `Conversations` | the in-memory conversation memory |
+| the talk so far, with every question | `Conversations` | a session file beside the store |
 
 ```rust
 let options = ContextStoreOptions {
@@ -16,18 +16,18 @@ let options = ContextStoreOptions {
 };
 let store = share(ContextStore::open_with_options("context.lance", options).await?);
 let documents = Documents::new(store.clone(), model).await?.filter_by(["topic"])?;
-let agent = client
-    .agent(name)
-    .dynamic_context(4, documents)
-    .memory(Conversations::new(store))
-    .build();
+let talks = Conversations::new(store);
+let agent = model.instruct("Be brief.").dynamic_context(4, documents).build();
+
+let answer = agent.prompt("And then?").history(talks.load("talk").await?).await?;
+talks.append("talk", &answer.messages).await?;
 ```
 
 ## The fork stays a mirror
 
 We use lance-context the way we use a search library: as it is, through what it
 offers publicly. `AdaWorldAPI/lance-context` has no commits of its own, so
-GitHub's "Sync fork" is all the maintenance there is.
+GitHub's "Sync fork" is all the maintenance there is. The same goes for Rig.
 
 - What we need on top goes into an adapter on our side, like this one.
 - What is wrong or missing over there goes upstream as a pull request.
@@ -44,29 +44,18 @@ commits) and `backup/own-work-squashed-2026-12-31`. None of them is needed here:
 | the SQL console as an option | the server's concern, not used here |
 | the Rust version pinned | each of our workspaces pins its own |
 
-## Where Rig is going
+## Sessions of Rig
 
-Read at Rig 0.48.0-rc.5 (30 December 2026); this crate is built against 0.39.
+This crate is built against Rig 0.48. Its agents remember nothing by themselves;
+whoever asks gives them the talk and keeps what came of it. That is all
+`Conversations` does.
 
-Rig is taking storage out of itself. What stays are two narrow contracts, and
-lance-context fits behind both:
-
-| Contract | 0.39, here | 0.48 | What has to change |
-|---|---|---|---|
-| retrieval | `VectorStoreIndex`, `InsertDocuments` | the same two; hits are named structs, embeddings a plain `Vec` | types |
-| memory | `ConversationMemory`: load, append, clear | gone. `rig_memory::AsyncStore`: named logs that are appended to, and files by name | `Conversations` is replaced |
-
-A log line of a session becomes one row, a file becomes a blob. Compaction,
-branches and going back in time then come from `rig-memory`, over our rows.
-
-One thing is missing between the two. Rig appends to a log *only if it is still as
-long as it was when read*, checked and written in one step, across processes.
-lance-context has no such append in its public interface. Until it has one, a
-session needs a single writer that holds a lock while it checks. Offering the
-conditional append upstream is the lasting answer.
-
-`rig-lancedb` is no shortcut to this: at 0.48 it uses lancedb 0.30, and it covers
-retrieval only.
+Rig also has whole sessions with several agents, branches, compaction and going
+back in time (`rig_memory::Session`). They ask more of a store: named logs, where a
+line is added *only if the log is still as long as it was when read*, checked and
+written in one step, across processes. lance-context has no such append in its
+public interface. Offering one upstream is the lasting answer; until then such
+sessions stay out of here.
 
 ## Things to know
 

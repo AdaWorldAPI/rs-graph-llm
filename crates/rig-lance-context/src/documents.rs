@@ -6,17 +6,20 @@ use lance_context_core::{
     Relationship,
 };
 use rig::{
-    Embed, OneOrMany,
-    embeddings::{Embedding, EmbeddingModel},
+    DynModel, Embed,
+    embeddings::Embedding,
     vector_store::{
-        InsertDocuments, VectorStoreError, VectorStoreIndex,
+        InsertDocuments, VectorSearchIdResult, VectorSearchResult, VectorStoreError,
+        VectorStoreIndex,
         request::{Filter, FilterError, VectorSearchRequest},
     },
 };
-use serde::{Deserialize, Serialize};
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
-use crate::{DOCUMENT, JSON, Shared, TEXT, row};
+use crate::{DOCUMENT, JSON, Shared, TEXT, failed, row};
+
+type Embedder = DynModel<rig::operation::Embedding>;
 
 /// From the row of a further passage to the row that holds its document.
 const PART_OF: &str = "part_of";
@@ -37,19 +40,20 @@ const COLUMNS: [&str; 6] = [
 /// embedding is a row of its own that points to it, so a search finds a document
 /// through any of its passages and still returns it once.
 #[derive(Clone)]
-pub struct Documents<M> {
+pub struct Documents {
     store: Shared,
-    model: M,
+    model: Embedder,
     tenant: Option<String>,
     fields: BTreeSet<String>,
 }
 
-impl<M: EmbeddingModel> Documents<M> {
+impl Documents {
     /// Reads and writes `store`, turning questions into vectors with `model`.
     ///
     /// The store has to rank by cosine or dot product. Rig's scores are
     /// similarities, higher is better, and a Euclidean distance is not one.
-    pub async fn new(store: Shared, model: M) -> Result<Self, VectorStoreError> {
+    pub async fn new(store: Shared, model: impl Into<Embedder>) -> Result<Self, VectorStoreError> {
+        let model = model.into();
         let (metric, dims) = {
             let store = store.read().await;
             (store.distance_metric(), store.embedding_dim() as usize)
@@ -59,10 +63,11 @@ impl<M: EmbeddingModel> Documents<M> {
                 "the store ranks by Euclidean distance; open it with cosine",
             ));
         }
-        if dims != model.ndims() {
+        // A model that doesn't say how many numbers it makes says 0.
+        let made = model.capabilities().ndims;
+        if made != 0 && dims != made {
             return Err(refused(format!(
-                "the store holds vectors of {dims} numbers, the model makes {}",
-                model.ndims()
+                "the store holds vectors of {dims} numbers, the model makes {made}"
             )));
         }
         Ok(Self {
@@ -96,7 +101,7 @@ impl<M: EmbeddingModel> Documents<M> {
         Ok(self)
     }
 
-    fn filters(&self, filter: &Option<Filter<Value>>) -> Result<RecordFilters, FilterError> {
+    fn filters(&self, filter: Option<&Filter<Value>>) -> Result<RecordFilters, FilterError> {
         let mut filters = RecordFilters {
             source: Some(DOCUMENT.to_owned()),
             tenant: self.tenant.clone(),
@@ -139,7 +144,7 @@ impl<M: EmbeddingModel> Documents<M> {
         req: &VectorSearchRequest<Filter<Value>>,
     ) -> Result<Vec<(f64, String)>, VectorStoreError> {
         let filters = self.filters(req.filter())?;
-        let asked = numbers(&self.model.embed_text(req.query()).await?);
+        let asked = req.embed_f32(&self.model).await?;
         let store = self.store.read().await;
         // How many rows a document has isn't known here, so the store returns
         // every hit, without text or vectors, and the cut comes after.
@@ -177,14 +182,17 @@ impl<M: EmbeddingModel> Documents<M> {
     }
 }
 
-impl<M: EmbeddingModel> InsertDocuments for Documents<M> {
+impl InsertDocuments for Documents {
     async fn insert_documents<Doc: Serialize + Embed + Send>(
         &self,
-        documents: Vec<(Doc, OneOrMany<Embedding>)>,
+        documents: Vec<(Doc, Vec<Embedding>)>,
     ) -> Result<(), VectorStoreError> {
         let now = Utc::now();
         let mut rows = Vec::new();
         for (document, embeddings) in documents {
+            let Some((whole, passages)) = embeddings.split_first() else {
+                return Err(refused("a document without a vector is never found"));
+            };
             let document = serde_json::to_value(&document)?;
             let fields: Map<String, Value> = self
                 .fields
@@ -194,7 +202,7 @@ impl<M: EmbeddingModel> InsertDocuments for Documents<M> {
             let text = serde_json::to_string(&document)?;
             let mut first = row(DOCUMENT, &self.tenant, "document", now, JSON, text);
             first.metadata = (!fields.is_empty()).then_some(Value::Object(fields));
-            for passage in embeddings.iter().skip(1) {
+            for passage in passages {
                 let text = passage.document.clone();
                 let mut part = row(DOCUMENT, &self.tenant, "document", now, TEXT, text);
                 part.metadata = first.metadata.clone();
@@ -206,7 +214,7 @@ impl<M: EmbeddingModel> InsertDocuments for Documents<M> {
                 });
                 rows.push(part);
             }
-            first.embedding = Some(numbers(embeddings.first_ref()));
+            first.embedding = Some(numbers(whole));
             rows.push(first);
         }
         self.store.read().await.add(&rows).await.map_err(failed)?;
@@ -214,13 +222,13 @@ impl<M: EmbeddingModel> InsertDocuments for Documents<M> {
     }
 }
 
-impl<M: EmbeddingModel> VectorStoreIndex for Documents<M> {
+impl VectorStoreIndex for Documents {
     type Filter = Filter<Value>;
 
-    async fn top_n<T: for<'a> Deserialize<'a> + Send>(
+    async fn top_n<T: DeserializeOwned + Send>(
         &self,
         req: VectorSearchRequest<Self::Filter>,
-    ) -> Result<Vec<(f64, String, T)>, VectorStoreError> {
+    ) -> Result<Vec<VectorSearchResult<T>>, VectorStoreError> {
         let best = self.best(&req).await?;
         let store = self.store.read().await;
         let mut found = Vec::with_capacity(best.len());
@@ -234,7 +242,8 @@ impl<M: EmbeddingModel> VectorStoreIndex for Documents<M> {
                     "the text of {id} is a lazy column; don't open it as one"
                 ))
             })?;
-            found.push((score, id, serde_json::from_str(&text)?));
+            let document = serde_json::from_str(&text)?;
+            found.push(VectorSearchResult::new(score, id, document));
         }
         Ok(found)
     }
@@ -242,8 +251,12 @@ impl<M: EmbeddingModel> VectorStoreIndex for Documents<M> {
     async fn top_n_ids(
         &self,
         req: VectorSearchRequest<Self::Filter>,
-    ) -> Result<Vec<(f64, String)>, VectorStoreError> {
-        self.best(&req).await
+    ) -> Result<Vec<VectorSearchIdResult>, VectorStoreError> {
+        let best = self.best(&req).await?;
+        let hits = best.into_iter();
+        Ok(hits
+            .map(|(score, id)| VectorSearchIdResult::new(score, id))
+            .collect())
     }
 }
 
@@ -251,10 +264,6 @@ fn numbers(embedding: &Embedding) -> Vec<f32> {
     embedding.vec.iter().map(|x| *x as f32).collect()
 }
 
-fn failed(error: lance_context_core::LanceError) -> VectorStoreError {
-    VectorStoreError::DatastoreError(Box::new(error))
-}
-
 fn refused(why: impl Into<String>) -> VectorStoreError {
-    VectorStoreError::DatastoreError(why.into().into())
+    VectorStoreError::datastore(std::io::Error::other(why.into()))
 }
