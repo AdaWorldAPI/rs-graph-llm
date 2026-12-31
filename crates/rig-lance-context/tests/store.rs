@@ -230,7 +230,10 @@ async fn a_tenant_finds_and_remembers_only_its_own() {
         .unwrap();
     assert!(jan.load("talk").await.unwrap().is_empty());
     jan.clear("talk").await.unwrap();
-    assert_eq!(ada.load("talk").await.unwrap(), [Message::user("mine")]);
+    assert_eq!(
+        written(&ada.load("talk").await.unwrap()),
+        written(&[Message::user("mine")])
+    );
 }
 
 #[tokio::test]
@@ -254,15 +257,27 @@ async fn a_conversation_keeps_its_order_and_only_it_is_cleared() {
 
     drop(talk);
     let talk = Conversations::new(open(&dir, DistanceMetric::Cosine).await);
-    assert_eq!(talk.load("one").await.unwrap(), said);
+    assert_eq!(written(&talk.load("one").await.unwrap()), written(&said));
 
     talk.clear("one").await.unwrap();
     assert!(talk.load("one").await.unwrap().is_empty());
-    assert_eq!(talk.load("two").await.unwrap(), [Message::user("other")]);
+    assert_eq!(
+        written(&talk.load("two").await.unwrap()),
+        written(&[Message::user("other")])
+    );
     talk.append("one", vec![Message::user("again")])
         .await
         .unwrap();
-    assert_eq!(talk.load("one").await.unwrap(), [Message::user("again")]);
+    assert_eq!(
+        written(&talk.load("one").await.unwrap()),
+        written(&[Message::user("again")])
+    );
+}
+
+/// What is in the store of messages. Rig 0.39 reads a text's missing extras back as
+/// empty ones, so its own comparison takes a message for another after one trip.
+fn written(messages: &[Message]) -> Value {
+    serde_json::to_value(messages).unwrap()
 }
 
 /// One store for both, behind the two types an agent holds.
