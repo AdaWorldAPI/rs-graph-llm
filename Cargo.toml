@@ -14,6 +14,8 @@ members = [
     # Cognitive Compilation: AriGraph/OSINT episodic arc (the training-wheels half).
     # Additive + isolated (cherry-pickable); drives the rig store adapters.
     "crates/episodic-arc-task",
+    # A model speaks in statements of eight bytes, through Rig.
+    "crates/rig-microcode",
 ]
 # graph-flow-lance path-depends on the sibling AdaWorldAPI/lance-graph checkout
 # (and, through it, AdaWorldAPI/ndarray). It is excluded so the workspace's own
