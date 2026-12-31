@@ -18,5 +18,6 @@ axum = { workspace = true }
 tower = { workspace = true }
 tower-http = { workspace = true }
 sqlx = { workspace = true }
-rig = { workspace = true, default-features = true }
+rig = { workspace = true }
+rig-reqwest = { workspace = true }
 fastembed = "5.1.0" 

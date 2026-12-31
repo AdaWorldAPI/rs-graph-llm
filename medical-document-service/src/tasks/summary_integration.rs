@@ -2,7 +2,6 @@ use super::utils::get_llm_agent;
 use crate::models::MedicalDocument;
 use async_trait::async_trait;
 use graph_flow::{Context, GraphError, NextAction, Result, Task, TaskResult};
-use rig::completion::Prompt;
 use tracing::{error, info};
 
 pub struct SummaryIntegrationTask;
@@ -85,6 +84,6 @@ async fn integrate_feedback_with_summary(
     let agent = get_llm_agent(
         "You are a medical AI assistant specializing in document analysis and human feedback integration.",
     )?;
-    let response = agent.prompt(&prompt).await?;
+    let response = agent.prompt(prompt).await?.output();
     Ok(response)
 }

@@ -32,7 +32,7 @@ chrono = { version = "0.4", features = ["serde"] }
 # Only for PostgresSessionStorage (feature `postgres`): business data that has to be
 # kept for compliance, or handed to systems outside our own. Never for a chat.
 sqlx = { version = "0.8.6", features = ["runtime-tokio-rustls", "postgres", "json", "macros", "uuid"], optional = true }
-rig = { workspace = true, optional = true } # package = "rig-core", aliased to `rig` (fork lib name is rig_core)
+rig = { workspace = true, optional = true }
 # For `rig-ring` only: the HTTP client that Rig uses, with rustls and ring.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }

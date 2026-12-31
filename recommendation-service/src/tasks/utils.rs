@@ -1,14 +1,13 @@
 use anyhow::Result;
-use rig::client::CompletionClient;
+use rig::{Agent, AgentBuilder, providers::openrouter};
 use tracing::info;
 
 /// Create an LLM agent using OpenRouter
-pub fn get_llm_agent() -> Result<impl rig::completion::Chat> {
+pub fn get_llm_agent() -> Result<Agent> {
     let api_key = std::env::var("OPENROUTER_API_KEY")
         .map_err(|_| anyhow::anyhow!("OPENROUTER_API_KEY not set"))?;
-    let client = rig::providers::openrouter::Client::new(&api_key)
-        .map_err(|e| anyhow::anyhow!("Failed to create OpenRouter client: {}", e))?;
-    Ok(client.agent("openai/gpt-4.1-mini").build())
+    let model = openrouter::new(api_key).completion("openai/gpt-4.1-mini");
+    Ok(AgentBuilder::new(model).build())
 }
 
 /// Generate embedding for text using fastembed

@@ -1,7 +1,6 @@
 use async_trait::async_trait;
 use graph_flow::GraphError::TaskExecutionFailed;
 use graph_flow::{Context, NextAction, Task, TaskResult};
-use rig::completion::{Chat, Message};
 use tracing::{error, info};
 
 use super::types::{ValidationResult, MAX_RETRIES};
@@ -56,9 +55,9 @@ impl Task for ValidationTask {
             .map_err(|e| TaskExecutionFailed(format!("Failed to initialize LLM agent: {}", e)))?;
 
         let raw = agent
-            .chat(&prompt, &mut Vec::<Message>::new())
+            .prompt(prompt.as_str())
             .await
-            .map_err(|e| TaskExecutionFailed(format!("LLM chat failed: {}", e)))?;
+            .map_err(|e| TaskExecutionFailed(format!("LLM chat failed: {}", e)))?.output();
 
         // Clean JSON response (remove code blocks if present)
         let cleaned_raw = raw

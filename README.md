@@ -297,29 +297,25 @@ graph TD
 The framework seamlessly integrates with LLM agents using the [Rig](https://github.com/0xPlaygrounds/rig) crate:
 
 ```rust
-use rig::{agent::Agent, providers::openrouter};
+use rig::{ModelExt, providers::openrouter};
 
 async fn run(&self, context: Context) -> graph_flow::Result<TaskResult> {
     // Get user input
     let user_input: String = context.get_sync("user_input").unwrap();
-    
+
     // Create LLM agent
-    let client = openrouter::Client::new(&api_key);
-    let agent = client.agent("openai/gpt-4o-mini")
-        .preamble("You are a helpful insurance assistant")
-        .build();
-    
-    // Get chat history for context
-    let chat_history = context.get_rig_messages().await;
-    
-    // Generate response
-    let response = agent.chat(&user_input, chat_history).await?;
-    
+    let model = openrouter::new(api_key).completion("openai/gpt-4o-mini");
+    let agent = model.instruct("You are a helpful insurance assistant").build();
+
+    // Ask it after the talk so far. A cut-off answer is an error.
+    let talk = context.get_rig_messages().await;
+    let (answer, _) = graph_flow::ask(&agent, user_input.as_str(), talk).await?;
+
     // Store conversation
     context.add_user_message(user_input).await;
-    context.add_assistant_message(response.clone()).await;
-    
-    Ok(TaskResult::new(Some(response), NextAction::Continue))
+    context.add_assistant_message(answer.clone()).await;
+
+    Ok(TaskResult::new(Some(answer), NextAction::Continue))
 }
 ```
 

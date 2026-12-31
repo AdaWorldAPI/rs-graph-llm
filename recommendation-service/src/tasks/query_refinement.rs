@@ -1,7 +1,6 @@
 use async_trait::async_trait;
 use graph_flow::GraphError::TaskExecutionFailed;
 use graph_flow::{Context, NextAction, Task, TaskResult};
-use rig::completion::{Chat, Message};
 use tracing::info;
 
 use super::utils::get_llm_agent;
@@ -24,17 +23,14 @@ impl Task for QueryRefinementTask {
             .map_err(|e| TaskExecutionFailed(format!("Failed to initialize LLM agent: {}", e)))?;
 
         let refined = agent
-            .chat(
-                &format!(
+            .prompt(format!(
                     r#"
                     You are a helpful movie recommendation assistant that rewrites user queries for vector search.
                     Rewrite the following user query so that it is optimised for vector search. Only return the rewritten query.
                     Query: {user_query}"#
-                ),
-                &mut Vec::<Message>::new(),
-            )
+                ))
             .await
-            .map_err(|e| TaskExecutionFailed(format!("LLM chat failed: {}", e)))?
+            .map_err(|e| TaskExecutionFailed(format!("LLM chat failed: {}", e)))?.output()
             .trim()
             .to_string();
 

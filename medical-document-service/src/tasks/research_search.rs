@@ -4,7 +4,6 @@ use async_trait::async_trait;
 use chrono::Datelike;
 use graph_flow::{Context, GraphError, NextAction, Result, Task, TaskResult};
 use reqwest;
-use rig::completion::Prompt;
 use serde_json::Value;
 use tracing::{error, info, warn};
 
@@ -118,7 +117,7 @@ async fn generate_search_queries(summary: &str) -> anyhow::Result<Vec<String>> {
 
     let agent =
         get_llm_agent("You are a medical research assistant specializing in literature search.")?;
-    let response = agent.prompt(&prompt).await?;
+    let response = agent.prompt(prompt).await?.output();
 
     info!("LLM response for search queries: {}", response);
 
@@ -314,6 +313,6 @@ async fn generate_research_summary(
     let agent = get_llm_agent(
         "You are a medical research analyst specializing in clinical literature review.",
     )?;
-    let response = agent.prompt(&prompt).await?;
+    let response = agent.prompt(prompt).await?.output();
     Ok(response)
 }
