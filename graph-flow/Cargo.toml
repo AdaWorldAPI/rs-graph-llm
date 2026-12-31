@@ -29,7 +29,8 @@ tracing = "0.1"
 uuid = { version = "1.10", features = ["v4", "serde"], optional = true }
 dashmap = "6.1"
 chrono = { version = "0.4", features = ["serde"] }
-# Only for PostgresSessionStorage; without it: `default-features = false`.
+# Only for PostgresSessionStorage (feature `postgres`): business data that has to be
+# kept for compliance, or handed to systems outside our own. Never for a chat.
 sqlx = { version = "0.8.6", features = ["runtime-tokio-rustls", "postgres", "json", "macros", "uuid"], optional = true }
 rig = { workspace = true, optional = true } # package = "rig-core", aliased to `rig` (fork lib name is rig_core)
 # For `rig-ring` only: the HTTP client that Rig uses, with rustls and ring.
@@ -47,7 +48,7 @@ graph-flow-kanban = { path = "../graph-flow-kanban", optional = true }
 lance-graph-contract = { path = "../../lance-graph/crates/lance-graph-contract", optional = true }
 
 [features]
-default = ["postgres"]
+default = []
 postgres = ["dep:sqlx", "dep:uuid"]
 rig = ["dep:rig"]
 rig-ring = ["rig", "dep:reqwest", "dep:rustls"]

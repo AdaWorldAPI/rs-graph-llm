@@ -71,7 +71,7 @@ This is a Rust implementation of a LangGraph-inspired stateful graph execution f
 
 #### Session Management
 - `Session` contains: id, graph_id, current_task_id, status_message, context
-- Storage backends: `InMemorySessionStorage` (dev) and `PostgresSessionStorage` (prod)
+- Storage backends: `InMemorySessionStorage` (dev) and `PostgresSessionStorage` (feature `postgres`, business services)
 - `FlowRunner` provides high-level session management (auto load/save)
 
 #### Context System
@@ -134,7 +134,7 @@ Services typically expose HTTP APIs using Axum:
 
 ### Storage Strategy
 - Development: Use `InMemorySessionStorage` for fast iteration
-- Production: Use `PostgresSessionStorage` for persistence and scalability
+- Business data that has to be kept for compliance, or exchanged with systems outside our architecture: `PostgresSessionStorage` (feature `postgres`, off by default). Never for a chat
 - Both implement same `SessionStorage` trait for easy swapping
 
 ## Workspace Structure

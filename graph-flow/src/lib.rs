@@ -164,7 +164,7 @@
 //! ## Storage Backends
 //!
 //! - [`InMemorySessionStorage`]: For development and testing
-//! - `PostgresSessionStorage`: For production use with PostgreSQL (feature `postgres`, on by default)
+//! - `PostgresSessionStorage`: For business data that has to be kept for compliance, or handed to other systems (feature `postgres`)
 
 pub mod context;
 pub mod error;
