@@ -46,7 +46,11 @@ dashmap = "6.1"
 # Without its defaults here, so that graph-flow does not choose a TLS library for
 # everybody: Rig's is aws-lc, a C library with a CMake build. A member that wants
 # it says `default-features = true`; graph-flow's `rig-ring` is the other way.
-rig = { git = "https://github.com/AdaWorldAPI/rig", branch = "main", package = "rig-core", default-features = false, features = ["reqwest"] }
+#
+# Not `main`: that follows upstream, which is at 0.48 and has other agents, sessions
+# and memory. This branch is 0.39 and does not move. ada-rs names the same one,
+# because the branch is part of what makes two Rigs one; change them together.
+rig = { git = "https://github.com/AdaWorldAPI/rig", branch = "backup/main-2026-12-31", package = "rig-core", default-features = false, features = ["reqwest"] }
 axum = "0.8.4"
 tower = "0.5"
 tower-http = { version = "0.6.6", features = ["trace", "cors"] }
