@@ -1,4 +1,5 @@
-//! The model boundary, where Rig plugs in.
+//! The model boundary, where Rig plugs in: graph-flow's [`Completion`], which
+//! every Rig agent is with its feature `rig`.
 //!
 //! A language model sees only what crossed the materialization boundary: the
 //! export under [`MATERIALIZED_KEY`]. It never receives a handle, a lane, a
@@ -13,18 +14,11 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+pub use graph_flow::Completion;
 use graph_flow::{Context, GraphError, NextAction, Result, Task, TaskResult};
 use serde_json::Value;
 
 use crate::tasks::MATERIALIZED_KEY;
-
-/// Anything that turns a prompt into text. A Rig agent is the intended
-/// implementor; tests use a deterministic double.
-#[async_trait]
-pub trait Completion: Send + Sync {
-    /// Complete one prompt.
-    async fn complete(&self, prompt: String) -> Result<String>;
-}
 
 /// Asks a model about the materialized export, and only about that.
 pub struct LlmTask {

@@ -169,6 +169,7 @@
 pub mod context;
 pub mod error;
 pub mod graph;
+pub mod llm;
 pub mod runner;
 pub mod storage;
 #[cfg(feature = "kanban")]
@@ -184,6 +185,7 @@ pub mod fanout;
 pub use context::{ChatHistory, Context, MessageRole, SerializableMessage};
 pub use error::{GraphError, Result};
 pub use graph::{ExecutionResult, ExecutionStatus, Graph, GraphBuilder};
+pub use llm::Completion;
 pub use runner::FlowRunner;
 pub use storage::{
     GraphStorage, InMemoryGraphStorage, InMemorySessionStorage, Session, SessionStorage,

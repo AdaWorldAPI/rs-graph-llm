@@ -32,6 +32,9 @@ chrono = { version = "0.4", features = ["serde"] }
 # Only for PostgresSessionStorage; without it: `default-features = false`.
 sqlx = { version = "0.8.6", features = ["runtime-tokio-rustls", "postgres", "json", "macros", "uuid"], optional = true }
 rig = { workspace = true, optional = true } # package = "rig-core", aliased to `rig` (fork lib name is rig_core)
+# For `rig-ring` only: the HTTP client that Rig uses, with rustls and ring.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 # SurrealDB-on-Lance (kv-lance) backend for SurrealSessionStorage. The fork adds
 # the `engine::local::Lance` backend; optional + off by default because it pulls
 # the heavy Lance tree. Enable with `--features surreal-lance`.
@@ -47,5 +50,9 @@ lance-graph-contract = { path = "../../lance-graph/crates/lance-graph-contract",
 default = ["postgres"]
 postgres = ["dep:sqlx", "dep:uuid"]
 rig = ["dep:rig"]
+rig-ring = ["rig", "dep:reqwest", "dep:rustls"]
 surreal-lance = ["dep:surrealdb"]
 kanban = ["dep:graph-flow-kanban", "dep:lance-graph-contract"]
+
+[dev-dependencies]
+rig = { workspace = true, features = ["test-utils"] }
