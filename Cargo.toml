@@ -42,7 +42,11 @@ dashmap = "6.1"
 # `[lib] name = "rig_core"`, whereas crates.io 0.35 used `name = "rig"`, so the
 # `use rig::…` call sites only keep resolving if the dependency is imported under
 # the name `rig`. The rename fixes that for every member at the Cargo layer.
-rig = { git = "https://github.com/AdaWorldAPI/rig", branch = "main", package = "rig-core" }
+#
+# Without its defaults here, so that graph-flow does not choose a TLS library for
+# everybody: Rig's is aws-lc, a C library with a CMake build. A member that wants
+# it says `default-features = true`; graph-flow's `rig-ring` is the other way.
+rig = { git = "https://github.com/AdaWorldAPI/rig", branch = "main", package = "rig-core", default-features = false, features = ["reqwest"] }
 axum = "0.8.4"
 tower = "0.5"
 tower-http = { version = "0.6.6", features = ["trace", "cors"] }

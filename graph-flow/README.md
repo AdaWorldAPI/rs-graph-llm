@@ -435,7 +435,10 @@ let session = storage.get("session_1").await?.unwrap();
 let data: String = session.context.get("initial_data").await.unwrap();
 ```
 
-#### PostgreSQL Storage (Production)
+#### PostgreSQL Storage (feature `postgres`)
+
+Off by default. For business data that has to be kept for compliance, or handed to
+other systems; not for chats.
 
 ```rust
 use graph_flow::PostgresSessionStorage;

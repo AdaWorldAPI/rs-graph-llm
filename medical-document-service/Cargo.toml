@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-graph-flow = { path = "../graph-flow", features = ["rig"] }
+graph-flow = { path = "../graph-flow", features = ["postgres", "rig"] }
 async-trait = { workspace = true }
 anyhow = { workspace = true }
 thiserror = { workspace = true }
@@ -16,7 +16,7 @@ uuid = { workspace = true }
 axum = { workspace = true }
 tower = { workspace = true }
 tower-http = { workspace = true }
-rig = { workspace = true }
+rig = { workspace = true, default-features = true }
 tokio = { workspace = true }
 reqwest = { version = "0.12", features = ["json"] }
 chrono = { version = "0.4", features = ["serde"] }

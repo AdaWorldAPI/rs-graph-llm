@@ -26,11 +26,16 @@ thiserror = "2.0.16"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tracing = "0.1"
-uuid = { version = "1.10", features = ["v4", "serde"] }
+uuid = { version = "1.10", features = ["v4", "serde"], optional = true }
 dashmap = "6.1"
 chrono = { version = "0.4", features = ["serde"] }
-sqlx = { version = "0.8.6", features = ["runtime-tokio-rustls", "postgres", "json", "macros", "uuid"] }
+# Only for PostgresSessionStorage (feature `postgres`): business data that has to be
+# kept for compliance, or handed to systems outside our own. Never for a chat.
+sqlx = { version = "0.8.6", features = ["runtime-tokio-rustls", "postgres", "json", "macros", "uuid"], optional = true }
 rig = { workspace = true, optional = true } # package = "rig-core", aliased to `rig` (fork lib name is rig_core)
+# For `rig-ring` only: the HTTP client that Rig uses, with rustls and ring.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 # SurrealDB-on-Lance (kv-lance) backend for SurrealSessionStorage. The fork adds
 # the `engine::local::Lance` backend; optional + off by default because it pulls
 # the heavy Lance tree. Enable with `--features surreal-lance`.
@@ -44,6 +49,11 @@ lance-graph-contract = { path = "../../lance-graph/crates/lance-graph-contract",
 
 [features]
 default = []
+postgres = ["dep:sqlx", "dep:uuid"]
 rig = ["dep:rig"]
+rig-ring = ["rig", "dep:reqwest", "dep:rustls"]
 surreal-lance = ["dep:surrealdb"]
 kanban = ["dep:graph-flow-kanban", "dep:lance-graph-contract"]
+
+[dev-dependencies]
+rig = { workspace = true, features = ["test-utils"] }
