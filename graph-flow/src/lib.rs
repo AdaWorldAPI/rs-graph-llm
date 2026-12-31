@@ -164,7 +164,7 @@
 //! ## Storage Backends
 //!
 //! - [`InMemorySessionStorage`]: For development and testing
-//! - [`PostgresSessionStorage`]: For production use with PostgreSQL
+//! - `PostgresSessionStorage`: For production use with PostgreSQL (feature `postgres`, on by default)
 
 pub mod context;
 pub mod error;
@@ -173,6 +173,7 @@ pub mod runner;
 pub mod storage;
 #[cfg(feature = "kanban")]
 pub mod storage_kanban;
+#[cfg(feature = "postgres")]
 pub mod storage_postgres;
 #[cfg(feature = "surreal-lance")]
 pub mod storage_surreal;
@@ -189,6 +190,7 @@ pub use storage::{
 };
 #[cfg(feature = "kanban")]
 pub use storage_kanban::{KanbanSessionStorage, LifecycleRefusal, MoveCursor};
+#[cfg(feature = "postgres")]
 pub use storage_postgres::PostgresSessionStorage;
 #[cfg(feature = "surreal-lance")]
 pub use storage_surreal::SurrealSessionStorage;

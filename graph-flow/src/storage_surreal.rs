@@ -5,7 +5,7 @@
 //! session/orchestration state lives on the same columnar substrate as the
 //! cold blob + vector stores rig drives. The hot scan path never sees the
 //! serialized session; it is fetched by key on demand, exactly mirroring
-//! [`crate::storage_postgres::PostgresSessionStorage`].
+//! `PostgresSessionStorage`.
 //!
 //! Behind the `surreal-lance` feature — it pulls the AdaWorldAPI/surrealdb fork
 //! and the Lance tree, so it is off by default to keep the core build light.

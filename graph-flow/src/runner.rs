@@ -238,9 +238,10 @@ impl FlowRunner {
     /// let runner = FlowRunner::new(graph, storage);
     /// ```
     ///
-    /// ## With PostgreSQL Storage
+    /// ## With PostgreSQL Storage (feature `postgres`)
     ///
-    /// ```rust,no_run
+    #[cfg_attr(feature = "postgres", doc = "```rust,no_run")]
+    #[cfg_attr(not(feature = "postgres"), doc = "```rust,ignore")]
     /// use graph_flow::{FlowRunner, Graph, PostgresSessionStorage};
     /// use std::sync::Arc;
     ///
