@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, MutexGuard},
 };
 
@@ -106,7 +106,11 @@ impl Talk {
         statements: &[Statement],
     ) -> Result<Vec<u16>, Wrong> {
         let mut thoughts = self.thoughts();
-        thoughts.room_for(statements.len())?;
+        // The same statement again needs no room.
+        let new: HashSet<_> = (statements.iter().map(|s| (codebook.mark(), *s)))
+            .filter(|key| !thoughts.said.contains_key(key))
+            .collect();
+        thoughts.room_for(new.len())?;
         for (at, statement) in statements.iter().enumerate() {
             let known = |n: u16| thoughts.get(n).is_some();
             if !known(statement.a) || !(statement.b == 0 || known(statement.b)) {

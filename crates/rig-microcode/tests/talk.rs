@@ -174,3 +174,21 @@ fn a_full_talk_says_so() {
     );
     assert!(talk.get(65535).is_some() && talk.get(0).is_none());
 }
+
+#[test]
+fn what_a_full_talk_already_knows_can_be_said_again() {
+    let (talk, graph) = (Talk::default(), graph());
+    let head = [0; 4];
+    let [known, new, newer] = [2, 3, 4].map(|b| Statement { head, a: 1, b });
+    talk.note((0..MOST_THOUGHTS - 2).map(|n| n.to_string()))
+        .unwrap();
+    assert_eq!(talk.say(&graph, &[known]).unwrap(), [65534]);
+    assert!(
+        talk.say(&graph, &[new, newer]).is_err(),
+        "room for one only"
+    );
+    let numbers = talk.say(&graph, &[known, new, new]).unwrap();
+    assert_eq!(numbers, [65534, 65535, 65535]);
+    assert_eq!(talk.say(&graph, &[new, known]).unwrap(), [65535, 65534]);
+    assert!(talk.say(&graph, &[newer]).is_err());
+}
