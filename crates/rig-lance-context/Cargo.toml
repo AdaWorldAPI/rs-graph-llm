@@ -10,6 +10,10 @@ publish = false
 # replacements for them, which nothing else here should have to build.
 [workspace]
 
+# Rig's own VectorStoreError is this large, and its traits return it unboxed.
+[lints.clippy]
+result_large_err = "allow"
+
 [dependencies]
 # The fork is an unchanged mirror of lance-format/lance-context. Nothing in here
 # may need a change over there; see README.md.
