@@ -1,0 +1,87 @@
+# rig-lance-context
+
+[lance-context](https://github.com/AdaWorldAPI/lance-context) as Rig's store. One
+store holds what an agent retrieves from and what it remembers:
+
+| Rig asks for | Here | Replaces |
+|---|---|---|
+| `VectorStoreIndex`, `InsertDocuments` | `Documents` | the in-memory index, a table layout per database |
+| the talk so far, with every question | `Conversations` | a session file beside the store |
+
+```rust
+let options = ContextStoreOptions {
+    embedding_dim: Some(model.ndims() as i32),
+    distance_metric: Some(DistanceMetric::Cosine),
+    ..Default::default()
+};
+let store = share(ContextStore::open_with_options("context.lance", options).await?);
+let documents = Documents::new(store.clone(), model).await?.filter_by(["topic"])?;
+let talks = Conversations::new(store);
+let agent = model.instruct("Be brief.").dynamic_context(4, documents).build();
+
+let answer = agent.prompt("And then?").history(talks.load("talk").await?).await?;
+talks.append("talk", &answer.messages).await?;
+```
+
+## The fork stays a mirror
+
+We use lance-context the way we use a search library: as it is, through what it
+offers publicly. `AdaWorldAPI/lance-context` has no commits of its own, so
+GitHub's "Sync fork" is all the maintenance there is. The same goes for Rig.
+
+- What we need on top goes into an adapter on our side, like this one.
+- What is wrong or missing over there goes upstream as a pull request.
+- What calculates (planning, addressing, selecting, judging) is lance-graph's.
+  Neither side depends on the other.
+
+Our earlier changes are kept on the fork's branches `backup/main-2026-12-31` (25
+commits) and `backup/own-work-squashed-2026-12-31`. None of them is needed here:
+
+| Earlier change in the fork | Now |
+|---|---|
+| `IdLookup` seam and its design note | not needed: ids and rows are public (`search_filtered_projected`, `get_by_id`) |
+| Quack lookup, rollout lanes, verdict register, exploration probes | belong to lance-graph, or to an adapter beside it |
+| the SQL console as an option | the server's concern, not used here |
+| the Rust version pinned | each of our workspaces pins its own |
+
+## Sessions of Rig
+
+This crate is built against Rig 0.48. Its agents remember nothing by themselves;
+whoever asks gives them the talk and keeps what came of it. That is all
+`Conversations` does.
+
+Rig also has whole sessions with several agents, branches, compaction and going
+back in time (`rig_memory::Session`). They ask more of a store: named logs, where a
+line is added *only if the log is still as long as it was when read*, checked and
+written in one step, across processes. lance-context has no such append in its
+public interface. Offering one upstream is the lasting answer; until then such
+sessions stay out of here.
+
+## Things to know
+
+- **A search reads every row of the store.** lance-context ranks without a vector
+  index. Text and binary columns are left out and text is fetched only for what is
+  shown, but the time still grows with the store.
+- **A filter is refused if the store can't ask it.** Equal fields, joined with
+  "and", on fields named in `filter_by`. Never silently ignored.
+- **A score is a similarity**, higher is better, and a threshold is the least one.
+  A store that ranks by Euclidean distance is refused.
+- **Clearing a conversation hides it.** The bytes stay in older versions of the
+  store until those are cleaned up.
+- **The manifest copies lance-context's `[patch.crates-io]`**, because Cargo takes it
+  only from the workspace that builds, and pins the three DataFusion crates it fixes
+  to the version of the fix. `tests/one_lance.rs` fails when either is out of date.
+- **It is one version behind us.** lance-context is on Lance 14, DataFusion 54 and
+  Arrow 58; lance-graph is on 15, 55 and 59. So no Arrow or Lance type crosses this
+  crate's interface, only text, numbers and ids. Cargo resolves both in one program
+  (not built), but lance-context's replacement for `object_store` would then apply
+  to our Lance, too. Until upstream moves to 15, a program that also calculates with
+  lance-graph should reach lance-context through its server.
+- lance-context reaches object stores through `aws-lc`, a C library. That comes from
+  upstream; this crate therefore has a workspace of its own and nothing else here
+  builds it.
+
+## Tests
+
+`cargo test --manifest-path crates/rig-lance-context/Cargo.toml` (needs `protoc`; no
+network and no model).

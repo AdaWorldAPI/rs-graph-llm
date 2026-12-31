@@ -19,7 +19,9 @@ members = [
 # (and, through it, AdaWorldAPI/ndarray). It is excluded so the workspace's own
 # build never needs those siblings; run it with
 # `cargo test --manifest-path crates/graph-flow-lance/Cargo.toml`.
-exclude = ["crates/graph-flow-lance"]
+# rig-lance-context is excluded because it builds Lance and DataFusion with
+# lance-context's own replacements for them.
+exclude = ["crates/graph-flow-lance", "crates/rig-lance-context"]
 resolver = "2"
 
 [workspace.dependencies]
