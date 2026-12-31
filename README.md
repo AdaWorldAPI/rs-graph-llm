@@ -309,7 +309,7 @@ async fn run(&self, context: Context) -> graph_flow::Result<TaskResult> {
 
     // Ask it after the talk so far. A cut-off answer is an error.
     let talk = context.get_rig_messages().await;
-    let (answer, _) = graph_flow::ask(&agent, user_input.as_str(), talk).await?;
+    let (answer, _) = graph_flow::llm::ask(&agent, user_input.as_str(), talk).await?;
 
     // Store conversation
     context.add_user_message(user_input).await;
