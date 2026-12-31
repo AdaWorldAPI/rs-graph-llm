@@ -6,8 +6,8 @@ description = "lance-context as Rig's store: one backend for retrieval (VectorSt
 license = "MIT"
 publish = false
 
-# A workspace of its own: lance-context brings Lance, DataFusion and its own
-# replacements for them, which nothing else here should have to build.
+# A workspace of its own: lance-context brings Lance and DataFusion, which
+# nothing else here should have to build.
 [workspace]
 
 # Rig's own VectorStoreError is this large, and its traits return it unboxed.
@@ -15,19 +15,14 @@ publish = false
 result_large_err = "allow"
 
 [dependencies]
-# The fork is an unchanged mirror of lance-format/lance-context. Nothing in here
-# may need a change over there; see README.md.
-lance-context-core = { git = "https://github.com/AdaWorldAPI/lance-context", branch = "main", default-features = false }
+# The fork's `main` is an unchanged mirror of lance-format/lance-context. This
+# branch is that mirror's core on Lance 15 and DataFusion 55; see README.md.
+lance-context-core = { git = "https://github.com/AdaWorldAPI/lance-context", branch = "claude/lance-15", default-features = false }
 rig = { git = "https://github.com/AdaWorldAPI/rig", branch = "main", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde = "1"
 serde_json = "1"
 tokio = { version = "1", features = ["sync"] }
-# Not used here. lance-context fixes these three at exactly this version, and a
-# replacement only takes effect for the version it was made from.
-datafusion-execution = "=54.1.0"
-datafusion-functions-aggregate = "=54.1.0"
-datafusion-optimizer = "=54.1.0"
 
 [dev-dependencies]
 futures = "0.3"
@@ -35,21 +30,3 @@ rig = { git = "https://github.com/AdaWorldAPI/rig", branch = "main", default-fea
 serde = { version = "1", features = ["derive"] }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-
-# lance-context's own [patch.crates-io], which Cargo reads only from the
-# workspace that builds. Without it two copies of Lance end up in the build.
-# Copy it again when lance-context changes it; `tests/one_lance.rs` notices.
-[patch.crates-io]
-lance = { git = "https://github.com/AdaWorldAPI/lance-context", branch = "main" }
-lance-core = { git = "https://github.com/AdaWorldAPI/lance-context", branch = "main" }
-lance-io = { git = "https://github.com/AdaWorldAPI/lance-context", branch = "main" }
-lance-encoding = { git = "https://github.com/AdaWorldAPI/lance-context", branch = "main" }
-lance-datafusion = { git = "https://github.com/AdaWorldAPI/lance-context", branch = "main" }
-lance-file = { git = "https://github.com/AdaWorldAPI/lance-context", branch = "main" }
-lance-index = { git = "https://github.com/AdaWorldAPI/lance-context", branch = "main" }
-lance-index-core = { git = "https://github.com/AdaWorldAPI/lance-context", branch = "main" }
-datafusion-execution = { git = "https://github.com/AdaWorldAPI/lance-context", branch = "main" }
-datafusion-functions-aggregate = { git = "https://github.com/AdaWorldAPI/lance-context", branch = "main" }
-datafusion-optimizer = { git = "https://github.com/AdaWorldAPI/lance-context", branch = "main" }
-parquet-variant = { git = "https://github.com/beinan/arrow-rs", rev = "3b82666c986414727c20b05d1cbb1c63a71a5877" }
-object_store = { git = "https://github.com/beinan/arrow-rs-object-store", rev = "6e5253a3a9c0565c2b5b07ea304023d23422f8a1" }

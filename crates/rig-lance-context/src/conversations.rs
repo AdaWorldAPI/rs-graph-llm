@@ -81,7 +81,9 @@ impl Conversations {
             row.session_id = Some(conversation.to_owned());
             rows.push(row);
         }
-        self.store.read().await.add(&rows).await.map_err(failed)?;
+        Box::pin(self.store.read().await.add(&rows))
+            .await
+            .map_err(failed)?;
         Ok(())
     }
 

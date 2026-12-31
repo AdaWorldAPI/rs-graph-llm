@@ -217,7 +217,9 @@ impl InsertDocuments for Documents {
             first.embedding = Some(numbers(whole));
             rows.push(first);
         }
-        self.store.read().await.add(&rows).await.map_err(failed)?;
+        Box::pin(self.store.read().await.add(&rows))
+            .await
+            .map_err(failed)?;
         Ok(())
     }
 }
@@ -234,7 +236,7 @@ impl VectorStoreIndex for Documents {
         let mut found = Vec::with_capacity(best.len());
         for (score, id) in best {
             // Text last, and only for what is shown.
-            let Some(record) = store.get_by_id(&id).await.map_err(failed)? else {
+            let Some(record) = Box::pin(store.get_by_id(&id)).await.map_err(failed)? else {
                 continue;
             };
             let text = record.text_payload.ok_or_else(|| {
