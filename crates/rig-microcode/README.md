@@ -46,7 +46,8 @@ whole codebook in its instructions and numbers up to 999:
 
 Output is dearer than input, so base64 costs more than the sentence it replaces.
 Some of the missing percent are refusals: a page of codes looks like
-code-breaking to a safety filter, and a larger model refused every such page.
+code-breaking to a safety filter, and a larger model
+refused nearly every one.
 The same model filled in named fields without a refusal.
 
 So the model gets named fields and reads words, and everybody else gets bytes.
