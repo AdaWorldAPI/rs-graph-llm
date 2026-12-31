@@ -26,8 +26,9 @@ talks.append("talk", &answer.messages).await?;
 ## The fork stays a mirror
 
 We use lance-context the way we use a search library: as it is, through what it
-offers publicly. `AdaWorldAPI/lance-context` has no commits of its own, so
-GitHub's "Sync fork" is all the maintenance there is. The same goes for Rig.
+offers publicly. `main` of `AdaWorldAPI/lance-context` has no commits of its own, so
+GitHub's "Sync fork" is all the maintenance there is; the one exception is the Lance 15
+branch below. The same goes for Rig.
 
 - What we need on top goes into an adapter on our side, like this one.
 - What is wrong or missing over there goes upstream as a pull request.
@@ -68,15 +69,14 @@ sessions stay out of here.
   A store that ranks by Euclidean distance is refused.
 - **Clearing a conversation hides it.** The bytes stay in older versions of the
   store until those are cleaned up.
-- **The manifest copies lance-context's `[patch.crates-io]`**, because Cargo takes it
-  only from the workspace that builds, and pins the three DataFusion crates it fixes
-  to the version of the fix. `tests/one_lance.rs` fails when either is out of date.
-- **It is one version behind us.** lance-context is on Lance 14, DataFusion 54 and
-  Arrow 58; lance-graph is on 15, 55 and 59. So no Arrow or Lance type crosses this
-  crate's interface, only text, numbers and ids. Cargo resolves both in one program
-  (not built), but lance-context's replacement for `object_store` would then apply
-  to our Lance, too. Until upstream moves to 15, a program that also calculates with
-  lance-graph should reach lance-context through its server.
+- **lance-context's core comes from the fork's branch `claude/lance-15`.** Upstream
+  is on Lance 14, DataFusion 54 and Arrow 58, with modified copies of eleven of
+  their crates; lance-graph is on 15, 55 and 59. Two DataFusions in one program is
+  what this avoids: the branch is upstream's core on the plain releases. It does
+  without what only the modified copies offer: limits on native memory, joining of
+  cancelled work, some metrics, compression of single long texts (they take more
+  space). The branch lists the tests this costs. When upstream moves to 15, point
+  the manifest back at `main` and delete the branch.
 - lance-context reaches object stores through `aws-lc`, a C library. That comes from
   upstream; this crate therefore has a workspace of its own and nothing else here
   builds it.
