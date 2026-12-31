@@ -1,7 +1,6 @@
 use async_trait::async_trait;
 use graph_flow::GraphError::TaskExecutionFailed;
 use graph_flow::{Context, NextAction, Task, TaskResult};
-use rig::completion::Chat;
 use tracing::info;
 
 use super::types::MAX_RETRIES;
@@ -70,9 +69,9 @@ impl Task for AnswerGenerationTask {
         };
 
         let answer = agent
-            .chat(&prompt, &mut history)
+            .chat(prompt.as_str(), &mut history)
             .await
-            .map_err(|e| TaskExecutionFailed(format!("LLM chat failed: {}", e)))?;
+            .map_err(|e| TaskExecutionFailed(format!("LLM chat failed: {}", e)))?.output();
 
         info!("Answer generated: {}", answer);
 

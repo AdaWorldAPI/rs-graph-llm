@@ -3,8 +3,7 @@ use graph_flow::{
     Context, ExecutionStatus, FlowRunner, GraphBuilder, GraphStorage, InMemoryGraphStorage,
     InMemorySessionStorage, NextAction, Session, SessionStorage, Task, TaskResult,
 };
-use rig::completion::{Chat, Message};
-use rig::prelude::*;
+use rig::{Agent, AgentBuilder, providers::openrouter};
 use serde::Deserialize;
 use std::sync::Arc;
 use tracing::{Level, info};
@@ -25,16 +24,11 @@ If you are not sure, ask a short clarifying question **instead** of returning JS
 "#;
 
 /// Very small wrapper around `rig` to obtain an agent that can answer our prompt.
-fn get_llm_agent() -> anyhow::Result<impl rig::completion::Chat> {
+fn get_llm_agent() -> anyhow::Result<Agent> {
     let api_key = std::env::var("OPENROUTER_API_KEY")
         .map_err(|_| anyhow::anyhow!("OPENROUTER_API_KEY not set"))?;
-    let client = rig::providers::openrouter::Client::new(&api_key)
-        .map_err(|e| anyhow::anyhow!("Failed to create client: {}", e))?;
-
-    Ok(client
-        .agent("openai/gpt-4o-mini")
-        .preamble(SENTIMENT_PROMPT)
-        .build())
+    let model = openrouter::new(api_key).completion("openai/gpt-4o-mini");
+    Ok(AgentBuilder::new(model).preamble(SENTIMENT_PROMPT).build())
 }
 
 // --- Task A: run sentiment analysis ---------------------------------------------------------
@@ -59,11 +53,11 @@ impl Task for SentimentAnalysisTask {
             }
         };
 
-        // We are not using chat history here for simplicity, but rig expects a vector – supply an empty one.
+        // No chat history here, for simplicity.
         let response = agent
-            .chat(&user_input, &mut Vec::<Message>::new())
+            .prompt(user_input.as_str())
             .await
-            .map_err(|e| graph_flow::GraphError::TaskExecutionFailed(e.to_string()))?;
+            .map_err(|e| graph_flow::GraphError::TaskExecutionFailed(e.to_string()))?.output();
 
         // Try to parse the JSON response returned by the LLM
         if let Ok(parsed) = serde_json::from_str::<SentimentResponse>(response.trim()) {

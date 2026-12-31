@@ -22,55 +22,43 @@ pub use with_rig::ask;
 #[cfg(feature = "rig")]
 mod with_rig {
     use async_trait::async_trait;
-    use rig::agent::Agent;
-    use rig::completion::{
-        AssistantContent, Completion as _, CompletionModel, CompletionResponse, Message,
-    };
+    use rig::Agent;
+    use rig::agent::PromptResponse;
+    use rig::completion::Message;
 
     use crate::error::{GraphError, Result};
 
     /// Ask `agent` once, after the `talk` so far: its text, and the whole
     /// answer with the tokens used and what the provider said beside it.
     ///
-    /// One call and no tools: whatever else the answer holds is in
-    /// `choice` for the caller.
-    ///
     /// # Errors
-    /// The model did not answer.
-    pub async fn ask<M: CompletionModel + 'static>(
-        agent: &Agent<M>,
+    /// The model did not answer, or was cut off: half an answer is none.
+    pub async fn ask(
+        agent: &Agent,
         said: impl Into<Message>,
         talk: Vec<Message>,
-    ) -> Result<(String, CompletionResponse<M::Response>)> {
-        let failed = |e: rig::completion::CompletionError| {
+    ) -> Result<(String, PromptResponse)> {
+        let answer = agent.prompt(said).history(talk).await.map_err(|e| {
             GraphError::TaskExecutionFailed(format!("the model did not answer: {e}"))
-        };
-        let request = agent.completion(said.into(), talk).await.map_err(failed)?;
-        let answer = request.send().await.map_err(failed)?;
-        let text = answer.choice.iter().filter_map(|part| match part {
-            AssistantContent::Text(text) => Some(text.text.as_str()),
-            _ => None,
-        });
-        Ok((text.collect(), answer))
+        })?;
+        let ended = answer.completion_calls.last().and_then(|call| call.finish_reason.as_ref());
+        if let Some(why) = ended.filter(|why| why.truncated_output()) {
+            let error = format!("the answer was cut off: {why:?}");
+            return Err(GraphError::TaskExecutionFailed(error));
+        }
+        Ok((answer.output(), answer))
     }
 
     #[async_trait]
-    impl<M: CompletionModel + 'static> super::Completion for Agent<M> {
-        /// An answer that used up `max_tokens` was cut off and is an error, so
-        /// nobody takes half a sentence for a whole one.
+    impl super::Completion for Agent {
         async fn complete(&self, prompt: String) -> Result<String> {
-            let (text, answer) = ask(self, prompt, Vec::new()).await?;
-            match self.max_tokens {
-                Some(most) if answer.usage.output_tokens >= most => Err(
-                    GraphError::TaskExecutionFailed("the model's answer was cut off".into()),
-                ),
-                _ => Ok(text),
-            }
+            Ok(ask(self, prompt, Vec::new()).await?.0)
         }
     }
 }
 
-/// An HTTP client for Rig's `http_client(..)`, with rustls and ring.
+/// An HTTP client to connect one of Rig's providers through, with rustls and ring:
+/// `AnthropicConfig::from_env()?.connect(ReqwestClient::from(connection(patience)?))`.
 ///
 /// Rig's own TLS brings aws-lc, a C library with a CMake build; ring has some C
 /// and assembly, too, but needs no more than a compiler.
@@ -89,22 +77,25 @@ pub fn connection(patience: std::time::Duration) -> std::result::Result<reqwest:
 #[cfg(all(test, feature = "rig"))]
 mod tests {
     use super::*;
-    use rig::agent::AgentBuilder;
-    use rig::completion::{Message, Usage};
-    use rig::test_utils::{MockCompletionModel, MockTurn};
+    use rig::completion::{FinishReason, Message, Usage};
+    use rig::test_utils::{MockRuntime, MockScript, MockTurn};
+    use rig::{Agent, AgentBuilder, Model};
     use std::sync::Arc;
 
-    fn says(text: &str, tokens: u64) -> MockCompletionModel {
-        let mut usage = Usage::new();
-        usage.output_tokens = tokens;
-        MockCompletionModel::from_turns([MockTurn::text(text).with_usage(usage)])
+    type Mock = Model<MockScript, MockRuntime>;
+
+    fn says(turn: MockTurn) -> Mock {
+        Mock::from_turns([turn])
+    }
+
+    fn agent(model: &Mock) -> AgentBuilder {
+        AgentBuilder::new(model.clone())
     }
 
     #[tokio::test]
     async fn a_rig_agent_is_a_completion_and_keeps_its_instructions() {
-        let model = says("Nine.", 2);
-        let agent = AgentBuilder::new(model.clone()).preamble("Be brief.");
-        let voice: Arc<dyn Completion> = Arc::new(agent.max_tokens(10).build());
+        let model = says(MockTurn::text("Nine."));
+        let voice: Arc<dyn Completion> = Arc::new(agent(&model).preamble("Be brief.").build());
         assert_eq!(voice.complete("How many?".into()).await.unwrap(), "Nine.");
         let asked = format!("{:?}", model.requests());
         assert!(asked.contains("Be brief.") && asked.contains("How many?"), "{asked}");
@@ -112,18 +103,20 @@ mod tests {
 
     #[tokio::test]
     async fn half_an_answer_is_an_error() {
-        let agent = AgentBuilder::new(says("Nine and", 10)).max_tokens(10).build();
+        let half = MockTurn::text("Nine and").with_finish_reason(FinishReason::Length);
+        let agent: Agent = agent(&says(half)).build();
         let error = agent.complete("How many?".into()).await.unwrap_err();
-        assert!(error.to_string().contains("cut off"), "{error}");
+        assert!(error.to_string().contains("cut off: Length"), "{error}");
     }
 
     #[tokio::test]
     async fn the_talk_so_far_and_the_tokens_are_there_for_who_needs_them() {
-        let model = says("As I said, nine.", 5);
-        let agent = AgentBuilder::new(model.clone()).build();
+        let usage = Usage::new().output_tokens(5);
+        let model = says(MockTurn::text("As I said, nine.").with_usage(usage));
+        let agent = agent(&model).build();
         let talk = vec![Message::user("How many?"), Message::assistant("Nine.")];
         let (text, answer) = ask(&agent, "Really?", talk).await.unwrap();
-        assert_eq!((text.as_str(), answer.usage.output_tokens), ("As I said, nine.", 5));
+        assert_eq!((text.as_str(), answer.usage.output_tokens), ("As I said, nine.", Some(5)));
         let asked = format!("{:?}", model.requests());
         let place = |words: &str| asked.find(words).unwrap();
         assert!(place("How many?") < place("Nine.") && place("Nine.") < place("Really?"));

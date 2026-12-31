@@ -1,6 +1,5 @@
 use async_trait::async_trait;
 use graph_flow::{Context, GraphError, NextAction, Result, Task, TaskResult};
-use rig::completion::Chat;
 use serde::Deserialize;
 use tracing::info;
 
@@ -79,9 +78,10 @@ impl Task for ApartmentInsuranceDetailsTask {
 
         // Use chat to get response with history
         let response = agent
-            .chat(&user_input, &mut chat_history)
+            .chat(user_input.as_str(), &mut chat_history)
             .await
-            .map_err(|e| GraphError::TaskExecutionFailed(e.to_string()))?;
+            .map_err(|e| GraphError::TaskExecutionFailed(e.to_string()))?
+            .output();
 
         // Add user message and assistant response to chat history
         context.add_user_message(user_input.clone()).await;

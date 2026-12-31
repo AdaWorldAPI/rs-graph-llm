@@ -1,6 +1,5 @@
 use async_trait::async_trait;
 use graph_flow::{Context, GraphError, NextAction, Result, Task, TaskResult};
-use rig::completion::Prompt;
 use tracing::info;
 
 use crate::tasks::session_keys;
@@ -69,6 +68,6 @@ impl Task for InitialClaimQueryTask {
 
 async fn process_initial_claim(user_input: &str) -> anyhow::Result<String> {
     let agent = get_llm_agent(INITIAL_CLAIM_PROMPT)?;
-    let response = agent.prompt(user_input).await?;
+    let response = agent.prompt(user_input).await?.output();
     Ok(response)
 }

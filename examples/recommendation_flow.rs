@@ -4,8 +4,7 @@ use graph_flow::{
     Context, ExecutionStatus, FlowRunner, GraphBuilder, GraphStorage, InMemoryGraphStorage,
     NextAction, PostgresSessionStorage, Session, SessionStorage, Task, TaskResult,
 };
-use rig::completion::{Chat, Message};
-use rig::prelude::*;
+use rig::{Agent, AgentBuilder, providers::openrouter};
 use serde::Deserialize;
 use sqlx::postgres::PgPoolOptions;
 use std::sync::Arc;
@@ -18,12 +17,11 @@ const MAX_RETRIES: u32 = 3;
 // -----------------------------------------------------------------------------
 // A wrapper around `rig` so the example compiles only when OPENROUTER_API_KEY is set
 // -----------------------------------------------------------------------------
-fn get_llm_agent() -> anyhow::Result<impl rig::completion::Chat> {
+fn get_llm_agent() -> anyhow::Result<Agent> {
     let api_key = std::env::var("OPENROUTER_API_KEY")
         .map_err(|_| anyhow::anyhow!("OPENROUTER_API_KEY not set"))?;
-    let client = rig::providers::openrouter::Client::new(&api_key)
-        .map_err(|e| anyhow::anyhow!("Failed to create client: {}", e))?;
-    Ok(client.agent("openai/gpt-4.1-mini").build())
+    let model = openrouter::new(api_key).completion("openai/gpt-4.1-mini");
+    Ok(AgentBuilder::new(model).build())
 }
 
 // Helper: obtain an embedding for the refined query using the `fastembed` crate.
@@ -71,17 +69,14 @@ impl Task for QueryRefinementTask {
             .map_err(|e| TaskExecutionFailed(format!("Failed to initialize LLM agent: {}", e)))?;
 
         let refined = agent
-            .chat(
-                &format!(
+            .prompt(format!(
                     r#"
                     You are a helpful assistant that rewrites user queries for vector search.
                     Rewrite the following user query so that it is optimised for vector search. Only return the rewritten query.
                     Query: {user_query}"#
-                ),
-                &mut Vec::<Message>::new(),
-            )
+                ))
             .await
-            .map_err(|e| TaskExecutionFailed(format!("LLM chat failed: {}", e)))?
+            .map_err(|e| TaskExecutionFailed(format!("LLM chat failed: {}", e)))?.output()
             .trim()
             .to_string();
 
@@ -231,9 +226,9 @@ impl Task for AnswerGenerationTask {
         };
 
         let answer = agent
-            .chat(&prompt, &mut history)
+            .chat(prompt.as_str(), &mut history)
             .await
-            .map_err(|e| TaskExecutionFailed(format!("LLM chat failed: {}", e)))?;
+            .map_err(|e| TaskExecutionFailed(format!("LLM chat failed: {}", e)))?.output();
 
         info!("Answer generated: {}", answer);
 
@@ -301,9 +296,9 @@ impl Task for ValidationTask {
             .map_err(|e| TaskExecutionFailed(format!("Failed to initialize LLM agent: {}", e)))?;
 
         let raw = agent
-            .chat(&prompt, &mut Vec::<Message>::new())
+            .prompt(prompt.as_str())
             .await
-            .map_err(|e| TaskExecutionFailed(format!("LLM chat failed: {}", e)))?;
+            .map_err(|e| TaskExecutionFailed(format!("LLM chat failed: {}", e)))?.output();
 
         // Clean JSON response (remove code blocks if present)
         let cleaned_raw = raw
