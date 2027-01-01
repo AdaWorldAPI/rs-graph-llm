@@ -61,7 +61,15 @@ shape, not a benchmark.
   byte of the head. Fields that share a byte are multiplied, up to 256.
 * Both sides need the same codebook. `Codebook::mark` is the same only for the same
   words in the same order, packed statements start with it, and others are refused.
-* A thought is never changed or removed, so its number keeps its meaning.
+* A thought is never changed, so its number keeps its meaning. `take_out` removes
+  thoughts together with every statement that rests on them, and their numbers stay
+  empty.
+* `Talk::going_on` opens a talk with the thoughts of an earlier one, and `after` gives
+  what is new since then. Where they are kept in between is up to the caller, who also
+  has to keep the mark of the codebook with each statement, and the last number if its
+  thought was taken out.
+* The same statement again is the same thought. How often something was said has to be
+  counted elsewhere.
 * What a model says is a claim. That it says `causal` proves nothing.
 * A thought can be an address the model knows by heart. Asked for 60 random verses of
   the King James Bible by address alone, a large model gave 59 word for word.

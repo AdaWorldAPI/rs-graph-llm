@@ -18,15 +18,25 @@ pub const MOST_THOUGHTS: usize = u16::MAX as usize;
 const AT_ONCE: usize = 100;
 
 /// Something that can be spoken about.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Thought {
     Text(String),
     Said(Arc<Codebook>, Statement),
 }
 
+/// One line: a text must not look like further thoughts.
+fn line_of(text: &str) -> Result<String, Wrong> {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.is_empty() {
+        return Err(Wrong("a thought needs words".into()));
+    }
+    Ok(line)
+}
+
 #[derive(Default)]
 struct Thoughts {
-    all: Vec<Thought>,
+    /// The first has number 1. Where nothing is, something was taken out.
+    all: Vec<Option<Thought>>,
     /// The same statement again is the same thought.
     said: HashMap<([u8; 8], Statement), u16>,
 }
@@ -43,12 +53,42 @@ impl Thoughts {
 
     /// Asks for room first.
     fn add(&mut self, thought: Thought) -> u16 {
-        self.all.push(thought);
-        u16::try_from(self.all.len()).expect("there was room")
+        self.all.push(Some(thought));
+        self.last()
+    }
+
+    fn last(&self) -> u16 {
+        u16::try_from(self.all.len()).expect("never more than there is room for")
+    }
+
+    /// What there is, for somebody who meant something else.
+    fn there_are(&self) -> String {
+        let gaps = self.all.iter().any(Option::is_none);
+        let gaps = if gaps { ", some were taken out" } else { "" };
+        format!("there are 1 to {}{gaps}", self.last())
+    }
+
+    /// Whether this can be read and is about thoughts that are there.
+    fn check(&self, codebook: &Codebook, statement: Statement) -> Result<(), Wrong> {
+        let is = codebook.read(statement)?;
+        let known = |n: u16| self.get(n).is_some();
+        if !known(statement.a) || !(statement.b == 0 || known(statement.b)) {
+            return Err(Wrong(format!(
+                "{is}, is about a thought that is not there; {}",
+                self.there_are()
+            )));
+        }
+        Ok(())
+    }
+
+    fn numbered(&self) -> impl Iterator<Item = (u16, &Thought)> {
+        (1..=u16::MAX)
+            .zip(&self.all)
+            .filter_map(|(number, thought)| Some((number, thought.as_ref()?)))
     }
 
     fn get(&self, number: u16) -> Option<&Thought> {
-        self.all.get(usize::from(number).checked_sub(1)?)
+        self.all.get(usize::from(number).checked_sub(1)?)?.as_ref()
     }
 
     fn line(&self, number: u16) -> Result<String, Wrong> {
@@ -58,8 +98,8 @@ impl Thoughts {
                 Ok(format!("{number} {}", codebook.read(*statement)?))
             }
             None => Err(Wrong(format!(
-                "there is no thought {number}, only 1 to {}",
-                self.all.len()
+                "there is no thought {number}, {}",
+                self.there_are()
             ))),
         }
     }
@@ -67,13 +107,79 @@ impl Thoughts {
 
 /// The numbered thoughts of one conversation. A clone is the same talk.
 ///
-/// Nothing in it is ever changed or removed, so a number always means the same.
+/// Nothing in it is ever changed, and a number that was taken out is not given again, so
+/// it always means the same or nothing.
 #[derive(Clone, Default)]
 pub struct Talk(Arc<Mutex<Thoughts>>);
 
 impl Talk {
     fn thoughts(&self) -> MutexGuard<'_, Thoughts> {
         self.0.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+
+    /// Goes on with the thoughts of an earlier talk. The first gets number 1.
+    ///
+    /// `None` is a number whose thought was taken out. The last ones count too: without
+    /// them their numbers would be given to something else.
+    pub fn going_on(thoughts: impl IntoIterator<Item = Option<Thought>>) -> Result<Self, Wrong> {
+        let mut all = Thoughts::default();
+        for thought in thoughts {
+            all.room_for(1)?;
+            let number = all.all.len() + 1;
+            let wrong = |Wrong(why)| Wrong(format!("thought {number}: {why}"));
+            match thought {
+                None => all.all.push(None),
+                Some(Thought::Text(text)) => {
+                    let line = line_of(&text).map_err(wrong)?;
+                    all.add(Thought::Text(line));
+                }
+                Some(Thought::Said(codebook, statement)) => {
+                    all.check(&codebook, statement).map_err(wrong)?;
+                    let key = (codebook.mark(), statement);
+                    let number = all.add(Thought::Said(codebook, statement));
+                    if let Some(before) = all.said.insert(key, number) {
+                        return Err(wrong(Wrong(format!("it is the same as {before}"))));
+                    }
+                }
+            }
+        }
+        Ok(Self(Arc::new(Mutex::new(all))))
+    }
+
+    /// The number that was given last, 0 if there is none.
+    pub fn last(&self) -> u16 {
+        self.thoughts().last()
+    }
+
+    /// What came after this number, with its numbers: what is still to be kept somewhere.
+    pub fn after(&self, number: u16) -> Vec<(u16, Thought)> {
+        let thoughts = self.thoughts();
+        let after = thoughts.numbered().filter(|(n, _)| *n > number);
+        after.map(|(n, thought)| (n, thought.clone())).collect()
+    }
+
+    /// Takes thoughts out, and every statement that rests on one of them. Gives back the
+    /// numbers of all that are gone.
+    ///
+    /// Only here: what was kept somewhere else, or was sent to a model, is still there.
+    pub fn take_out(&self, numbers: impl IntoIterator<Item = u16>) -> Vec<u16> {
+        // 0 is no thought, and many statements have it in place of a second one.
+        let mut gone: HashSet<u16> = numbers.into_iter().filter(|n| *n != 0).collect();
+        let mut thoughts = self.thoughts();
+        // A statement is only about earlier ones, so once from the first to the last is enough.
+        let mut out = Vec::new();
+        for (number, thought) in thoughts.numbered() {
+            let rests = matches!(thought, Thought::Said(_, s) if gone.contains(&s.a) || gone.contains(&s.b));
+            if rests || gone.contains(&number) {
+                gone.insert(number);
+                out.push(number);
+            }
+        }
+        for number in &out {
+            thoughts.all[usize::from(*number) - 1] = None;
+        }
+        thoughts.said.retain(|_, number| !gone.contains(number));
+        out
     }
 
     /// Keeps texts and gives them numbers: all of them or none.
@@ -83,12 +189,8 @@ impl Talk {
         &self,
         texts: impl IntoIterator<Item = T>,
     ) -> Result<Vec<u16>, Wrong> {
-        // One line each: a text must not look like further thoughts.
-        let line = |text: T| text.into().split_whitespace().collect::<Vec<_>>().join(" ");
-        let texts: Vec<_> = texts.into_iter().map(line).collect();
-        if texts.iter().any(String::is_empty) {
-            return Err(Wrong("a thought needs words".into()));
-        }
+        let texts = texts.into_iter().map(|text| line_of(&text.into()));
+        let texts = texts.collect::<Result<Vec<_>, _>>()?;
         let mut thoughts = self.thoughts();
         thoughts.room_for(texts.len())?;
         Ok(texts
@@ -112,16 +214,8 @@ impl Talk {
             .collect();
         thoughts.room_for(new.len())?;
         for (at, statement) in statements.iter().enumerate() {
-            let known = |n: u16| thoughts.get(n).is_some();
-            if !known(statement.a) || !(statement.b == 0 || known(statement.b)) {
-                let is = codebook.read(*statement)?;
-                let most = thoughts.all.len();
-                return Err(Wrong(format!(
-                    "statement {}, {is}, is about a thought that is not there; there are 1 to {most}",
-                    at + 1
-                )));
-            }
-            codebook.read(*statement)?;
+            (thoughts.check(codebook, *statement))
+                .map_err(|Wrong(why)| Wrong(format!("statement {}, {why}", at + 1)))?;
         }
         let number = |statement: &Statement| {
             let key = (codebook.mark(), *statement);
@@ -143,24 +237,20 @@ impl Talk {
     /// Everything that was said with this codebook, with its numbers.
     pub fn said(&self, codebook: &Codebook) -> Vec<(u16, Statement)> {
         let thoughts = self.thoughts();
-        let said = thoughts
-            .all
-            .iter()
-            .zip(1..)
-            .filter_map(|(thought, number)| match thought {
-                Thought::Said(with, statement) if with.mark() == codebook.mark() => {
-                    Some((number, *statement))
-                }
-                _ => None,
-            });
+        let said = (thoughts.numbered()).filter_map(|(number, thought)| match thought {
+            Thought::Said(with, statement) if with.mark() == codebook.mark() => {
+                Some((number, *statement))
+            }
+            _ => None,
+        });
         said.collect()
     }
 
     /// All thoughts as a model reads them, one per line.
     pub fn show(&self) -> String {
         let thoughts = self.thoughts();
-        let most = u16::try_from(thoughts.all.len()).expect("never more");
-        let lines = (1..=most).map(|n| thoughts.line(n).expect("only what can be read was kept"));
+        let lines = (thoughts.numbered())
+            .map(|(n, _)| thoughts.line(n).expect("only what can be read was kept"));
         lines.collect::<Vec<_>>().join("\n")
     }
 
