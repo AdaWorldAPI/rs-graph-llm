@@ -4,7 +4,7 @@ use rig::{
     AgentBuilder, Model,
     test_utils::{MockRuntime, MockScript, MockTurn},
 };
-use rig_microcode::{Codebook, MOST_THOUGHTS, Statement, Talk};
+use rig_microcode::{Codebook, MOST_THOUGHTS, Statement, Talk, Thought};
 use serde_json::json;
 
 fn graph() -> Arc<Codebook> {
@@ -191,4 +191,112 @@ fn what_a_full_talk_already_knows_can_be_said_again() {
     assert_eq!(numbers, [65534, 65535, 65535]);
     assert_eq!(talk.say(&graph, &[new, known]).unwrap(), [65535, 65534]);
     assert!(talk.say(&graph, &[newer]).is_err());
+}
+
+/// 1 and 2 are texts, 3 is about both, 4 is about 3, 5 is a text, 6 is about 5.
+fn six() -> (Talk, Arc<Codebook>) {
+    let (talk, graph) = (Talk::default(), graph());
+    let say = |said: &str| {
+        talk.say(&graph, &[graph.parse(said).unwrap()]).unwrap();
+    };
+    talk.note(["it rained", "the street is wet"]).unwrap();
+    say("causes.causal.insight[1,2]");
+    say("contradicts.observed.insight[3]");
+    talk.note(["it is late"]).unwrap();
+    say("causes.observed.insight[5]");
+    (talk, graph)
+}
+
+/// What a store would have: all of them by number, and nothing where one is missing.
+fn kept(talk: &Talk) -> Vec<Option<Thought>> {
+    (1..=talk.last()).map(|n| talk.get(n)).collect()
+}
+
+#[test]
+fn a_talk_goes_on_where_another_one_ended() {
+    let (talk, graph) = six();
+    let on = Talk::going_on(kept(&talk)).unwrap();
+    assert_eq!((on.show(), on.last()), (talk.show(), 6));
+    let known = graph.parse("causes.causal.insight[1,2]").unwrap();
+    assert_eq!(on.say(&graph, &[known]).unwrap(), [3], "it is still known");
+    assert!(on.after(6).is_empty());
+
+    let new = graph.parse("causes.causal.insight[4,6]").unwrap();
+    assert_eq!(on.say(&graph, &[new]).unwrap(), [7]);
+    assert_eq!(on.after(6), [(7, Thought::Said(graph, new))]);
+    assert_eq!(talk.last(), 6, "it is another talk");
+    assert_eq!(Talk::going_on([]).unwrap().last(), 0);
+}
+
+#[test]
+fn taking_something_out_takes_what_rests_on_it() {
+    let (talk, graph) = six();
+    assert!(talk.take_out([0, 7]).is_empty(), "6 has no b, which is 0");
+    assert_eq!(talk.take_out([2]), [2, 3, 4]);
+    let left = "1 it rained\n5 it is late\n6 causes.observed.insight[5]";
+    assert_eq!(talk.show(), left);
+    assert!(talk.take_out([2]).is_empty());
+
+    let gone = graph.parse("causes.causal.insight[1,2]").unwrap();
+    let why = talk.say(&graph, &[gone]).unwrap_err().to_string();
+    assert!(
+        why.contains("not there") && why.contains("taken out"),
+        "{why}"
+    );
+    assert_eq!(talk.take_out([6]), [6]);
+    assert_eq!(talk.last(), 6);
+
+    let on = Talk::going_on(kept(&talk)).unwrap();
+    assert_eq!(on.show(), "1 it rained\n5 it is late");
+    let again = graph.parse("causes.observed.insight[5]").unwrap();
+    for talk in [&talk, &on] {
+        let number = talk.say(&graph, &[again]).unwrap();
+        assert_eq!(number, [7], "its old number is not given again");
+    }
+}
+
+#[test]
+fn what_cannot_have_been_a_talk_does_not_go_on() {
+    let graph = graph();
+    let text = |t: &str| Some(Thought::Text(t.into()));
+    let said = |s: &str| Some(Thought::Said(graph.clone(), graph.parse(s).unwrap()));
+    let head = [255; 4];
+    let no_words = Some(Thought::Said(graph.clone(), Statement { head, a: 1, b: 0 }));
+    for (thoughts, number) in [
+        (vec![text("one"), text(" ")], 2),
+        // About itself, about a later one, and about one that is gone.
+        (vec![said("causes.causal.insight[1]")], 1),
+        (
+            vec![
+                text("one"),
+                said("causes.causal.insight[1,3]"),
+                text("three"),
+            ],
+            2,
+        ),
+        (
+            vec![text("one"), None, said("causes.causal.insight[1,2]")],
+            3,
+        ),
+        (vec![text("one"), no_words], 2),
+        (
+            vec![
+                text("one"),
+                said("causes.causal.insight[1]"),
+                said("causes.causal.insight[1]"),
+            ],
+            3,
+        ),
+    ] {
+        let why = Talk::going_on(thoughts)
+            .err()
+            .expect("it is none")
+            .to_string();
+        assert!(why.starts_with(&format!("thought {number}: ")), "{why}");
+    }
+    let lines = Talk::going_on([text("one\n2 two")]).unwrap();
+    assert_eq!(lines.show(), "1 one 2 two");
+    let full = Talk::going_on((0..MOST_THOUGHTS).map(|_| None)).unwrap();
+    assert!(full.note(["one more"]).is_err());
+    assert!(Talk::going_on((0..=MOST_THOUGHTS).map(|_| None)).is_err());
 }
